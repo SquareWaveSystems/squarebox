@@ -163,6 +163,13 @@ also runs on ARM NAS/VPS hosts.
 By default, squarebox uses Bash. During first-run setup you can opt in to
 **Zsh**, **Fish**, or **PowerShell** instead.
 
+Personal Bash customizations belong in `~/.bashrc.local`. `~/.bashrc` is
+image-managed and re-seeded on every start, so edits to it are lost; the
+`.local` file lives in the Managed home, is never refreshed, and is sourced
+last, so its aliases, functions, and exports override Squarebox's defaults.
+It applies to Bash only; Zsh, Fish, and PowerShell users customize their own
+shell's files.
+
 **Zsh** installs:
 
 | Name | Description |

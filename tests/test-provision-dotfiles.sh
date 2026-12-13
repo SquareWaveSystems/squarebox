@@ -42,5 +42,19 @@ RC=$?
 set -e
 assert_true "[ '$RC' -eq 2 ] && grep -q 'invalid dotfile owner' '$TMP/owner.err'" "refresh validates its optional uid:gid owner"
 
+# ~/.bashrc.local: sourced last by the real managed bashrc, so it can override
+# Squarebox defaults; absent file is a no-op.
+LOCAL_HOME="$TMP/local-home"
+mkdir -p "$LOCAL_HOME"
+touch "$LOCAL_HOME/.squarebox-setup-done"
+printf "alias ls='sentinel-ls'\nexport SQUAREBOX_LOCAL_SENTINEL=loaded\n" > "$LOCAL_HOME/.bashrc.local"
+LOCAL_OUT=$(HOME="$LOCAL_HOME" PATH=/usr/bin:/bin bash --noprofile --rcfile "$ROOT/dotfiles/bashrc" -i \
+	-c 'printf "%s|%s\n" "$SQUAREBOX_LOCAL_SENTINEL" "$(alias ls)"' 2>/dev/null)
+assert_true '[[ $LOCAL_OUT == "loaded|"*sentinel-ls* ]]' "bashrc sources ~/.bashrc.local last so it overrides defaults"
+rm "$LOCAL_HOME/.bashrc.local"
+NO_LOCAL_RC=0
+HOME="$LOCAL_HOME" PATH=/usr/bin:/bin bash --noprofile --rcfile "$ROOT/dotfiles/bashrc" -i -c 'true' >/dev/null 2>&1 || NO_LOCAL_RC=$?
+assert_true "[ '$NO_LOCAL_RC' -eq 0 ]" "bashrc starts cleanly without ~/.bashrc.local"
+
 printf '1..%d\n' "$((PASS + FAIL))"
 [ "$FAIL" -eq 0 ]
