@@ -225,7 +225,7 @@ suite_setup_editors() {
 	# Pre-seed selections in /workspace/.squarebox/
 	mkdir -p /workspace/.squarebox
 	echo "opencode,pi" > /workspace/.squarebox/ai-tool
-	echo "micro,edit,fresh,helix,nvim" > /workspace/.squarebox/editors
+	echo "micro,edit,fresh,helix,nvim,ttt" > /workspace/.squarebox/editors
 	echo "lazygit,gh-dash,yazi,elio" > /workspace/.squarebox/tuis
 	# Rex is added separately below: its vendor APT repository must not gate
 	# the required setup.box-tier Evidence.
@@ -264,6 +264,7 @@ suite_setup_editors() {
 	run_test "3.7a2 pi installed" command -v pi
 	run_test "3.7b micro installed" command -v micro
 	run_test "3.7c edit installed" command -v edit
+	run_test "3.7g ttt installed" command -v ttt
 	run_test "3.7d fresh installed" command -v fresh
 	run_test "3.7e helix installed as hx" command -v hx
 	run_test "3.7f nvim installed" command -v nvim
