@@ -1,6 +1,6 @@
 # Squarebox compared with other environments and sandboxes
 
-> **Draft.** Last reviewed 2026-10-29. Several of these tools are pre-1.0 and
+> **Draft.** Last reviewed 2026-12-14. Several of these tools are pre-1.0 and
 > change quickly. Check each project's own docs before relying on a cell.
 
 People reach for Squarebox, dev containers, and AI-agent sandboxes for
@@ -18,11 +18,11 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
 | **Squarebox** | Portable dev environment with curated CLI/TUI tools and assistants | Container, with reduced capabilities and a PID limit | Unrestricted ([opt-in allowlist proposed](adr/0013-opt-in-egress-allowlist.md)) | Everything persisted in the Managed home; SSH agent socket if forwarded | Read-write bind mount | Docker or Podman on Linux, macOS, Windows; Compose; Dev Containers; Codespaces |
 | **Dev Containers** (spec, VS Code) | Reproducible per-project dev environment | Container, configured per project | Unrestricted unless you configure it | Whatever the config and editor forward (Git credentials, SSH agent, env vars) | Read-write bind mount | Any Docker-compatible runtime |
 | **GitHub Codespaces** | Hosted Dev Containers | Container on a dedicated cloud VM | No built-in allowlist | Codespaces secrets, exposed as environment variables; GitHub token | Repo clone on the VM | GitHub-hosted |
-| **Docker Sandboxes** (`sbx`) | Run coding agents unattended | microVM with its own kernel | HTTP/HTTPS allowlist (`sbx policy allow`); raw TCP, UDP, and ICMP blocked | A host-side proxy injects credentials into requests, so the agent doesn't hold the raw values | Read-write mount by default; `--clone` gives a private copy | macOS (Apple silicon), Windows 11, Ubuntu 24.04+ with KVM |
-| **Anthropic sandbox-runtime** (`srt`, used by Claude Code's sandbox) | Confine one process, with no container | OS sandbox: bubblewrap on Linux, Seatbelt on macOS | Domain allowlist through host-side HTTP/SOCKS proxies | Whatever the filesystem rules allow it to read | Filesystem allow/deny rules | Linux, macOS |
-| **Container Use** (Dagger) | Parallel agents, each in its own branch | Container per agent, via Dagger | Not a focus | Whatever the container gets | Its own Git branch or worktree, reviewed through Git | Anywhere Dagger runs; MCP server for agents |
-| **NVIDIA OpenShell** | Policy-governed runtime for fleets of agents | Container or VM, plus Landlock, seccomp, and a network namespace | Default deny; per-binary host rules with optional HTTP method/path rules | Provider credentials injected by a TLS-terminating proxy | Policy-defined filesystem access | Linux, macOS (Apple silicon), WSL 2; Kubernetes gateway |
-| **Hosted agent sandboxes** (E2B, Daytona, and others) | Code-execution API for agent products | Firecracker microVM (E2B); varies by provider | Provider-specific | What your application passes in | Files uploaded through the API | Vendor cloud; Daytona can self-host |
+| **Docker Sandboxes** (`sbx`) | Run coding agents unattended | microVM with its own kernel | Outbound TCP blocked unless a policy rule allows it (`sbx policy allow`; the Balanced preset pre-allows common development services); UDP off by default; ICMP blocked | A host-side proxy injects AI-service credentials, so the agent doesn't hold those values. Variables passed with `-e` and the forwarded SSH agent are visible inside | Read-write mount by default; `--clone` gives a private Git clone, but the host repo stays readable | macOS 14+ (Apple silicon), Windows 11 (x86-64), Ubuntu 24.04+ with KVM (x86-64 or Arm64); Docker-hosted cloud sandboxes |
+| **Anthropic sandbox-runtime** (`srt`, used by Claude Code's sandbox) | Confine one process, with no container | OS sandbox: bubblewrap on Linux, Seatbelt on macOS, a dedicated user account plus a Windows Filtering Platform fence on Windows | Default deny; domain allowlist through host-side HTTP and SOCKS5 proxies | Whatever the filesystem rules allow it to read; optional credential masking injects real values only into requests to allowed hosts | Filesystem allow/deny rules | Linux, macOS, Windows (research preview) |
+| **Container Use** (Dagger; archived, no longer maintained) | Parallel agents, each in its own branch | Container per agent, via Dagger | Not a focus | Whatever the container gets | Its own Git branch or worktree, reviewed through Git | Anywhere Dagger runs; MCP server for agents |
+| **OpenShell** (NVIDIA, now a CNCF project) | Policy-governed runtime for fleets of agents | Container or VM, plus Landlock, seccomp, and a network namespace | Default deny; per-binary host rules with optional HTTP method/path rules | Provider credentials injected by a TLS-terminating proxy | Policy-defined filesystem access | Linux, macOS (Apple silicon), Windows through WSL 2 (experimental); Kubernetes gateway |
+| **Hosted agent sandboxes** (E2B, Daytona, and others) | Code-execution API for agent products | Firecracker microVM (E2B); container or full VM by sandbox class (Daytona) | Provider-specific | What your application passes in | Files uploaded through the API | Vendor cloud. E2B's open-source runtime self-hosts on one KVM machine; Daytona's open-source repo is archived, and it offers runners on your own compute with its own control plane |
 | **Distrobox / Toolbx** | Run another distro's userland on the host | Container, deliberately well integrated with the host | Host network | Your host home directory, by default | Your whole host home directory | Linux |
 | **Nix devshells / mise alone** | Pin toolchains per project | None | Host network | Everything your user can read | The host filesystem | Host OS |
 
@@ -34,8 +34,9 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
 - **You want an agent to run unattended with a hard network and credential
   boundary:** use Docker Sandboxes or OpenShell, or confine individual commands
   with `srt`. Squarebox's `*-yolo` aliases don't give you this today.
-- **You want several agents working in parallel without conflicts:** use
-  Container Use, or Git worktrees inside one Box.
+- **You want several agents working in parallel without conflicts:** use Git
+  worktrees inside one Box, or Docker Sandboxes' `--clone` mode. Container Use
+  did this but is archived.
 - **You are building a product that runs model-generated code:** use a hosted
   sandbox API.
 - **You just want host-integrated tools from another distro:** use Distrobox or
@@ -60,11 +61,18 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
 - [Docker Sandboxes docs](https://docs.docker.com/ai/sandboxes/),
   [security defaults](https://docs.docker.com/ai/sandboxes/security/defaults/),
   [get started](https://docs.docker.com/ai/sandboxes/get-started/)
+- [Docker Sandboxes isolation](https://docs.docker.com/ai/sandboxes/security/isolation/),
+  [install](https://docs.docker.com/ai/sandboxes/install/),
+  [usage](https://docs.docker.com/ai/sandboxes/usage/)
 - [anthropic-experimental/sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime)
-- [dagger/container-use](https://github.com/dagger/container-use)
-- [NVIDIA/OpenShell](https://github.com/NVIDIA/OpenShell) and its
+- [dagger/container-use](https://github.com/dagger/container-use) (archived)
+- [ai-openshell/openshell](https://github.com/ai-openshell/openshell) and its
   [security best practices](https://docs.nvidia.com/openshell/latest/security/best-practices)
-- [E2B vs Daytona comparison (third party)](https://www.morphllm.com/comparisons/e2b-vs-daytona)
+- [E2B security](https://docs.e2b.dev/faq/security-and-compliance.md) and
+  [BYOC and self-hosting](https://docs.e2b.dev/byoc.md)
+- [Daytona isolation](https://www.daytona.io/docs/en/isolation),
+  [bring your own compute](https://www.daytona.io/docs/en/bring-your-own-compute),
+  and the archived [daytonaio/daytona](https://github.com/daytonaio/daytona)
 - [Dev Containers specification](https://containers.dev/)
-- [GitHub Codespaces docs](https://docs.github.com/en/codespaces)
+- [Security in GitHub Codespaces](https://docs.github.com/en/codespaces/reference/security-in-github-codespaces)
 - [Distrobox](https://distrobox.it/) and [Toolbx](https://containertoolbx.org/)
