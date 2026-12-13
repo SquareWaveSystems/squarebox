@@ -165,7 +165,8 @@ path_within() {
 # Prints the value of a Windows environment variable, matching its name
 # without regard to case (MSYS uppercases some names but not others).
 windows_env() {
-	env | awk -F= -v name="$1" 'toupper($1) == toupper(name) { print substr($0, length($1) + 2); exit }'
+	# awk reads all input so env never writes to a closed pipe under pipefail.
+	env | awk -F= -v name="$1" '!found && toupper($1) == toupper(name) { print substr($0, length($1) + 2); found = 1 }'
 }
 # Prints, one per line, resolved Windows directories whose contents the host
 # executes: the PowerShell profile directories, AppData, and system directories.
@@ -202,12 +203,19 @@ unsafe_workspace_reason() {
 		echo "only the workspace subdirectory of $INSTALL_DIR may be used"; return
 	fi
 	if [ "$WINDOWS_BASH" = 1 ]; then
-		while IFS= read -r executed; do
+		# Collect the list first (returning mid-read would break the producer's
+		# pipe), and fail closed if it cannot be built.
+		local executed_list executed_dirs=()
+		if ! executed_list="$(windows_executed_dirs)"; then
+			echo 'the Windows directories whose contents the host runs could not be listed'; return
+		fi
+		mapfile -t executed_dirs <<<"$executed_list"
+		for executed in "${executed_dirs[@]}"; do
 			[ -n "$executed" ] || continue
 			if path_within "$workspace" "$executed" || path_within "$executed" "$workspace"; then
 				echo "it overlaps $executed, whose contents Windows or PowerShell runs"; return
 			fi
-		done < <(windows_executed_dirs)
+		done
 	fi
 	in_home=0
 	for home in "$home" "$user_home"; do
