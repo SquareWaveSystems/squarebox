@@ -83,6 +83,43 @@ DELTA_HASH=$(sha256sum "$DELTA_PAYLOAD" | awk '{print $1}')
 printf '%s  delta-2.0.0-amd64\n' "$DELTA_HASH" > "$GOOD_CHECKSUMS"
 printf '%064d  delta-2.0.0-amd64\n' 0 > "$BAD_CHECKSUMS"
 
+# The updater observes tools with `command -v`, so a registry tool installed on
+# the host running these tests (for example /usr/bin/delta) would count as
+# observed and break absent-tool assertions (#191). Host utilities are exposed
+# through a directory that omits every tool name and binary in the production
+# and test registries; each case's own bins supply the observed tools.
+HOST_BIN="$TMP/host-bin"
+registry_names() {
+	awk '/^  [A-Za-z0-9_-]+:[[:space:]]*$/ { sub(/:.*/, ""); sub(/^ +/, ""); print }
+		/^    binaries:/ { sub(/^    binaries:[[:space:]]*/, ""); n = split($0, b, ","); for (i = 1; i <= n; i++) print b[i] }' "$@"
+}
+declare -A HIDDEN_TOOL=()
+while IFS= read -r name; do
+	[ -n "$name" ] && HIDDEN_TOOL[$name]=1
+done < <(registry_names "$REPO_ROOT/scripts/lib/tools.yaml" "$REGISTRY")
+[ -n "${HIDDEN_TOOL[delta]:-}" ] && [ -n "${HIDDEN_TOOL[ya]:-}" ] && [ -n "${HIDDEN_TOOL[hx]:-}" ] || {
+	echo "Bail out! registry tool names could not be read" >&2
+	exit 1
+}
+# build_host_bin TARGET SEARCH_PATH: link SEARCH_PATH's commands, first match
+# wins as in PATH lookup, except registry tools.
+build_host_bin() {
+	local target=$1 search_path=$2 dir cmd name
+	local -a dirs
+	mkdir -p "$target"
+	IFS=: read -r -a dirs <<<"$search_path"
+	for dir in "${dirs[@]}"; do
+		[ -d "$dir" ] || continue
+		for cmd in "$dir"/*; do
+			name=${cmd##*/}
+			[ -f "$cmd" ] && [ -x "$cmd" ] || continue
+			[ -z "${HIDDEN_TOOL[$name]:-}" ] || continue
+			[ -e "$target/$name" ] || ln -s "$cmd" "$target/$name"
+		done
+	done
+}
+build_host_bin "$HOST_BIN" "$PATH"
+
 FAKE_CURL="$TMP/curl"
 cat > "$FAKE_CURL" <<'SH'
 #!/usr/bin/env bash
@@ -174,7 +211,7 @@ run_updater() {
 	local expected_url=${CASE_EXPECTED_CHECKSUM_URL:-https://checksums.test/manifest}
 	local -a environment=(
 		HOME="$dir/home" \
-		PATH="$dir/home/.local/bin:$dir/bin:$PATH" \
+		PATH="$dir/home/.local/bin:$dir/bin:${CASE_HOST_BIN:-$HOST_BIN}" \
 		NO_COLOR=1 \
 			SB_TOOLS_YAML="${CASE_REGISTRY:-$REGISTRY}" \
 		SB_TOOL_LIB="$REPO_ROOT/scripts/lib/tool-lib.sh" \
@@ -217,6 +254,20 @@ if run_updater "$CASE" >"$CASE/out" 2>"$CASE/err"; then
 	assert_true "grep -q '1 installed tool update(s) available' '$CASE/out'" "dry run reports only installed-tool updates"
 else
 	not_ok "bulk dry run completes for checkable installed tools"
+fi
+
+# Regression for #191: a host-installed registry tool is not an observed tool.
+CASE=$(new_case host_decoy)
+install_observed "$CASE" yq 1.0.0
+mkdir -p "$CASE/outer-bin"
+printf '#!/usr/bin/env bash\necho "delta 9.9.9"\n' > "$CASE/outer-bin/delta"
+chmod +x "$CASE/outer-bin/delta"
+build_host_bin "$CASE/host-bin" "$CASE/outer-bin:$PATH"
+if [ ! -e "$CASE/host-bin/delta" ] \
+	&& CASE_HOST_BIN="$CASE/host-bin" run_updater "$CASE" >"$CASE/out" 2>"$CASE/err"; then
+	assert_true "grep -q 'delta.*not installed (skipped)' '$CASE/out'" "a host-installed registry tool is not observed by the updater under test"
+else
+	not_ok "a host-installed registry tool is not observed by the updater under test"
 fi
 
 CASE=$(new_case image_tier_unvetted)
