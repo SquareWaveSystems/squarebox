@@ -115,21 +115,11 @@ RUN set -euo pipefail \
 	&& apt-get update \
 	&& apt-get install -y --no-install-recommends gnupg \
 	&& KEYDIR=$(mktemp -d) \
-	&& verify_apt_key() { \
-		local name=$1 file=$2 expected=$3 actual want; \
-		want=$(printf '%s\n' $expected | tr '[:lower:]' '[:upper:]' | sort -u | paste -sd' ' -); \
-		[ -n "$want" ] || { echo "Error: no expected fingerprint configured for ${name} APT key" >&2; return 1; }; \
-		actual=$(GNUPGHOME="$KEYDIR/gnupg" gpg --batch --quiet --show-keys --with-colons "$file" 2>/dev/null \
-			| awk -F: '$1 == "pub" { want_fpr = 1; next } want_fpr && $1 == "fpr" { print $10; want_fpr = 0 }' \
-			| sort -u | paste -sd' ' -); \
-		if [ "$actual" != "$want" ]; then \
-			echo "Error: ${name} APT signing key fingerprint mismatch" >&2; \
-			echo "  expected: ${want}" >&2; \
-			echo "  actual:   ${actual:-<none>}" >&2; \
-			return 1; \
-		fi; \
-		echo "Verified ${name} APT signing key: ${actual}"; \
-	} \
+	# The fingerprint rule is shared with setup's Rex install (tool-lib.sh);
+	# its GitHub metadata cache is confined to KEYDIR, which is removed below.
+	&& SB_GH_METADATA_CACHE_DIR="$KEYDIR/gh-metadata" \
+	&& . /tmp/tool-lib.sh \
+	&& verify_apt_key() { sb_verify_apt_key "$1" "$2" "$3" "$KEYDIR/gnupg"; } \
 	&& mkdir -m 700 "$KEYDIR/gnupg" \
 	# GitHub CLI
 	&& curl -fsSL -o "$KEYDIR/githubcli.gpg" https://cli.github.com/packages/githubcli-archive-keyring.gpg \

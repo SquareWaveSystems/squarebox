@@ -169,6 +169,7 @@ aliases.
 | Image tier binary artifacts | Official GitHub Releases | Squarebox-pinned SHA-256, checked against the exact GitHub release-asset digest during pin refresh; installation fails closed if missing/mismatched | Pinned in the Candidate |
 | Image tier APT packages | Ubuntu archive; build-only GitHub CLI and Eza repositories | APT repository signatures; external signing keys pinned by full primary-key fingerprint and verified before they are trusted | Distribution/repository version |
 | Box tier packages | APT inside the Box | APT repository signatures | Reconciled when selected |
+| Box tier Rex | Superlogical's signed APT repository, through a private, setup-run APT configuration | APT repository signature and package hash; signing key pinned by full primary-key fingerprint (`SB_REX_KEY_FINGERPRINTS`) and verified before it is trusted | Current `stable` release when installed or reconciled |
 | Managed-home GitHub tools | Official GitHub Releases | Exact release tag and asset name; GitHub release-asset SHA-256 digest; fail closed if missing, duplicate, malformed, or mismatched | Selected latest or explicit release |
 | Managed-home Git sources | Official GitHub repositories (LazyVim, Oh My Zsh, and Zsh plugins) | Default branch resolved through GitHub metadata to a full commit SHA; exact fetch/checkout and HEAD verification before activation | Resolved only during an explicit setup/reconcile action; local changes are preserved by refusal |
 | Managed-home npm assistants | npm registry | npm package integrity metadata | Explicit update/setup action |
@@ -214,6 +215,23 @@ publisher's documentation (GitHub CLI lists its fingerprints in
 repository's `Release.gpg`/`InRelease` signature. Never copy the value from a
 failed build's "actual" output alone; a mismatch is exactly the signal this
 control exists to raise.
+
+Rex is not published as GitHub release assets, so it is the one Setup-tier
+choice that comes from a vendor APT repository (ADR 0012). Setup downloads the
+vendor's signing key and trusts it only if its primary-key fingerprint set equals
+`SB_REX_KEY_FINGERPRINTS`. Unprivileged APT then authenticates the signed index
+and downloads one `rex` package, using a private source list, keyring, lists
+directory, and cache that explicitly refuse insecure or unauthenticated
+repositories. That `.deb` is installed with the normal Box-tier `apt_install`
+and then held (`apt-mark hold rex`), because the Ubuntu archive carries an
+unrelated, higher-versioned package of the same name that `apt upgrade` would
+otherwise substitute.
+The vendor repository never enters `/etc/apt`, so its availability cannot affect
+other Box-tier installs. `tests/test-rex-apt-policy.sh` asserts this policy
+statically. The pinned fingerprint was cross-checked against the vendor's
+published `.asc` and `.gpg` key files and its install script. All three come from
+the vendor, so rotate the pin only after out-of-band confirmation, as for the
+other keys.
 
 Image-tier runtime updates receive one additional gate: the exact current-arch
 artifact in the Candidate checksum manifest must equal GitHub's digest for the
@@ -299,6 +317,15 @@ Treat code and tools run inside it as having access to:
   operator opts in with `SQUAREBOX_MOUNT_SSH=1` (or `-MountSsh` on native
   PowerShell) and no agent is forwarded;
 - any additional mounts the operator supplies.
+
+When Rex is selected, the Box runs the Box user's Rex server, which can create
+shells as that user. By default it is reachable only through its owner-only Unix
+socket inside the Box. Opting in with `~/.squarebox-rex-tailscale` makes it a
+Tailscale device that admits only the tailnet node owner (Rex's default);
+Squarebox never enables anonymous TCP access or wider tailnet admission. Any Box
+process can create that marker, so treat an opted-in Box as reachable from your
+own tailnet devices. Remove the marker and run `rex server tailscale logout` to
+withdraw it.
 
 Agent forwarding keeps private-key files on the host, but processes inside the
 Box can ask the forwarded agent to sign while the socket is available. Because
