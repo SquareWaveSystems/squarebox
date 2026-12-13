@@ -70,6 +70,12 @@ Assert-True ($install.Contains('Native PowerShell does not forward an SSH agent.
 Assert-True ($install.Contains('"FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"')) 'installer does not persist FORMAT=3 settings'
 Assert-True ($install.Contains('$RuntimeOptions += "--memory=$EffectiveMemoryLimit"') -and $install.Contains('$RuntimeOptions += "--cpus=$EffectiveCpuLimit"')) 'installer does not apply resource limits'
 Assert-True ($install.Contains('$workspaceReason = Get-UnsafeWorkspaceReason $WorkspaceDir')) 'installer does not guard Workspace overlap'
+# Resolve-HostPath needs FileSystemInfo.LinkTarget, which PowerShell 7.2 adds.
+Assert-True ($install -cmatch '(?m)^#Requires -Version 7\.2$') 'installer does not require PowerShell 7.2'
+# Positional calls that predate the resource-limit parameters must bind as before.
+$installParamAst = [System.Management.Automation.Language.Parser]::ParseInput($install, [ref]$null, [ref]$null).ParamBlock
+$positional = @($installParamAst.Parameters | Where-Object { $_.StaticType -ne [switch] } | ForEach-Object { $_.Name.VariablePath.UserPath })
+Assert-True ((($positional | Select-Object -First 3) -join ',') -ceq 'InstallDir,WorkspaceDir,Runtime') "installer positional parameters changed order: $($positional -join ',')"
 Assert-True (-not ($install -match ':ro,Z|BindSuffix.*:Z')) 'PowerShell adapter still emits private :Z binds'
 Assert-True ($install.Contains('$HomeVolume -cne $State.HOME_VOLUME')) 'Managed-home identity comparison is not case-sensitive'
 Assert-True ($install.Contains('$owner.Trim() -cne ''__INSTALL_ID__''')) 'generated adapter case-folds Install identity'
@@ -272,6 +278,25 @@ try {
     }
     foreach ($path in $unsafe) {
         Assert-True ($null -ne (Get-UnsafeWorkspaceReason $path)) "Workspace guard accepted unsafe path '$path'"
+    }
+    # The install directory's own workspace subdirectory is safe even when the
+    # install lives under a hidden home directory.
+    $InstallDir = Join-Path $UserHome '.local/share/squarebox'
+    Assert-True ($null -eq (Get-UnsafeWorkspaceReason (Join-Path $InstallDir 'workspace'))) 'Workspace guard rejected the workspace subdirectory of a hidden install directory'
+    Assert-True ($null -ne (Get-UnsafeWorkspaceReason (Join-Path $InstallDir 'dotfiles'))) 'Workspace guard accepted a hidden install directory'
+    if (-not $IsWindows) {
+        # A home directory under a listed system directory keeps its
+        # non-hidden subdirectories usable.
+        $UserHome = '/var/lib/squarebox-guard-test-home'; $InstallDir = Join-Path $UserHome 'squarebox'
+        foreach ($path in @((Join-Path $InstallDir 'workspace'), (Join-Path $UserHome 'projects'))) {
+            Assert-True ($null -eq (Get-UnsafeWorkspaceReason $path)) "Workspace guard rejected '$path' in a home under /var/lib"
+        }
+        foreach ($path in @((Join-Path $UserHome '.ssh'), '/var/lib/docker')) {
+            Assert-True ($null -ne (Get-UnsafeWorkspaceReason $path)) "Workspace guard accepted '$path' beside a home under /var/lib"
+        }
+        # A root home does not exempt system directories.
+        $UserHome = '/'; $InstallDir = '/opt/squarebox'
+        Assert-True ($null -ne (Get-UnsafeWorkspaceReason '/etc/squarebox')) 'Workspace guard accepted a system directory under a root home'
     }
 } finally {
     Remove-Item -LiteralPath $guardRoot -Recurse -Force -ErrorAction SilentlyContinue

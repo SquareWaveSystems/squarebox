@@ -28,7 +28,7 @@
 
 Log out and back in (or run `newgrp docker`) so your shell picks up the new group.
 
-**Windows** (via [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/), in PowerShell 7+):
+**Windows** (via [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/), in PowerShell 7.2+):
 
     winget install --id Docker.DockerDesktop -e
 
@@ -430,7 +430,7 @@ An empty Workspace or an external Workspace needs no extra flag.
 Idempotent for a valid Install identity. Legacy resources require `--adopt`;
 purging an adopted, unlabeled volume additionally requires `--force`.
 
-**Windows (PowerShell 7+):**
+**Windows (PowerShell 7.2+):**
 
     sqrbx-uninstall                # keep ~/squarebox
     sqrbx-uninstall -Purge         # also remove ~/squarebox

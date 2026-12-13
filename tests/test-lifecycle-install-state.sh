@@ -93,6 +93,8 @@ case "${1:-}" in
     if [[ "$*" == *'{{.Host.Security.Rootless}}'* ]] && [ "${MOCK_ROOTLESS:-0}" = 1 ]; then echo true
     elif [[ "$*" == *'{{.NCPU}}'* ]] && [ -n "${MOCK_NCPU:-}" ]; then echo "$MOCK_NCPU"
     elif [[ "$*" == *'{{.MemTotal}}'* ]] && [ -n "${MOCK_MEMTOTAL:-}" ]; then echo "$MOCK_MEMTOTAL"
+    elif [[ "$*" == *'{{.CPUCfsQuota}}'* ]] && [ -n "${MOCK_CPU_CFS_QUOTA:-}" ]; then echo "$MOCK_CPU_CFS_QUOTA"
+    elif [[ "$*" == *'{{.MemoryLimit}}'* ]] && [ -n "${MOCK_MEMORY_CGROUP:-}" ]; then echo "$MOCK_MEMORY_CGROUP"
     else echo ok
     fi ;;
   pull) touch "$MOCK_RUNTIME/image" ;;
@@ -520,6 +522,29 @@ grep -qxF 'FORMAT=3' "$SSH_STATE"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 grep -qxF 'MEMORY_LIMIT=auto' "$SSH_STATE"
 grep -qxF 'CPU_LIMIT=auto' "$SSH_STATE"
+# Before FORMAT=3 a running agent took precedence over MOUNT_SSH=1. Its new
+# always-mount meaning is not applied to an older record without confirmation.
+legacy_mount_ssh_state() {
+  sed -i 's/^MOUNT_SSH=.*/MOUNT_SSH=1/; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=2/' "$SSH_STATE"
+}
+legacy_mount_ssh_state
+: >"$MOCK_RUNTIME/calls"
+ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-mount.out" 2>&1
+assert_no_ssh_dir_mount
+assert_no_agent_forward
+grep -qxF 'FORMAT=3' "$SSH_STATE"
+grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
+grep -q 'recorded SQUAREBOX_MOUNT_SSH=1 when it only applied without a running SSH agent.*SQUAREBOX_MOUNT_SSH=1' "$TMP/ssh-legacy-mount.out"
+# An explicit SQUAREBOX_MOUNT_SSH=1 confirms it, and FORMAT=3 then reuses it.
+legacy_mount_ssh_state
+: >"$MOCK_RUNTIME/calls"
+ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" SQUAREBOX_MOUNT_SSH=1 "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-confirm.out" 2>&1
+ssh_create_call | grep -qF -- "$SSH_DIR_MOUNT"
+grep -qxF 'MOUNT_SSH=1' "$SSH_STATE"
+! grep -q 'recorded SQUAREBOX_MOUNT_SSH=1 when' "$TMP/ssh-legacy-confirm.out" || exit 1
+: >"$MOCK_RUNTIME/calls"
+ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
+ssh_create_call | grep -qF -- "$SSH_DIR_MOUNT"
 sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=1/' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
@@ -548,6 +573,20 @@ grep -qxF 'CPU_LIMIT=auto' "$LIMITS_STATE"
 limits_env "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/limits-unknown.out" 2>&1
 ! ssh_create_call | grep -qE -- '--memory=|--cpus=' || exit 1
 grep -q 'could not measure runtime memory' "$TMP/limits-unknown.out"
+# Docker without usable cgroup limits (for example rootless Docker with no
+# delegated cpu controller) skips auto limits with a note instead of failing.
+: >"$MOCK_RUNTIME/calls"
+MOCK_NCPU=8 MOCK_MEMTOTAL=17179869184 MOCK_CPU_CFS_QUOTA=false MOCK_MEMORY_CGROUP=true limits_env \
+  "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/limits-no-cfs.out" 2>&1
+ssh_create_call | grep -qF -- '--memory=12288m'
+! ssh_create_call | grep -qF -- '--cpus=' || exit 1
+grep -q 'docker runtime cannot apply a CPU limit' "$TMP/limits-no-cfs.out"
+: >"$MOCK_RUNTIME/calls"
+MOCK_NCPU=8 MOCK_MEMTOTAL=17179869184 MOCK_CPU_CFS_QUOTA=true MOCK_MEMORY_CGROUP=false limits_env \
+  "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/limits-no-memcg.out" 2>&1
+! ssh_create_call | grep -qF -- '--memory=' || exit 1
+ssh_create_call | grep -qF -- '--cpus=7'
+grep -q 'docker runtime cannot apply a memory limit' "$TMP/limits-no-memcg.out"
 : >"$MOCK_RUNTIME/calls"
 MOCK_NCPU=8 MOCK_MEMTOTAL=17179869184 limits_env SQUAREBOX_MEMORY_LIMIT=4g SQUAREBOX_CPU_LIMIT=2.5 \
   "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
@@ -595,6 +634,27 @@ done
 export MOCK_RUNTIME="$TMP/runtime-guard"; mkdir -p "$MOCK_RUNTIME"
 SQUAREBOX_DIR="$HOME/guard-install" SQUAREBOX_WORKSPACE="$HOME/projects/new-app" "$ROOT/install.sh" </dev/null >/dev/null 2>&1
 grep -qxF "WORKSPACE_DIR=$HOME/projects/new-app" "$HOME/guard-install/.squarebox/install-state"
+# The install directory's own workspace subdirectory is accepted even when the
+# install lives under a hidden home directory.
+hidden_home="$TMP/guard-hidden-home"; hidden_install="$hidden_home/.local/share/squarebox"
+mkdir -p "$TMP/runtime-guard-hidden" "$hidden_home"
+hidden_env() { HOME="$hidden_home" MOCK_RUNTIME="$TMP/runtime-guard-hidden" SQUAREBOX_DIR="$hidden_install" "$@"; }
+hidden_env "$ROOT/install.sh" </dev/null >"$TMP/guard-hidden.out" 2>&1 || { cat "$TMP/guard-hidden.out" >&2; exit 1; }
+grep -qxF "WORKSPACE_DIR=$hidden_install/workspace" "$hidden_install/.squarebox/install-state"
+hidden_env "$hidden_install/uninstall.sh" --yes >/dev/null
+# A home directory under a listed system directory (for example a service
+# account's /var/lib/jenkins) keeps its non-hidden subdirectories usable.
+guard_reason() {
+  HOME="$1" SQUAREBOX_DIR="$1/squarebox" SQUAREBOX_LIFECYCLE_FUNCTIONS_ONLY=1 \
+    bash -c 'workspace=$1; set --; source "$0"; unsafe_workspace_reason "$workspace"' "$ROOT/install.sh" "$2"
+}
+service_home=/var/lib/squarebox-guard-test-home
+test -z "$(guard_reason "$service_home" "$service_home/squarebox/workspace")"
+test -z "$(guard_reason "$service_home" "$service_home/projects")"
+guard_reason "$service_home" "$service_home/.ssh" | grep -q 'hidden configuration directory'
+guard_reason "$service_home" /var/lib/docker | grep -q 'system directory /var/lib'
+# A root home does not exempt system directories.
+guard_reason / /etc/squarebox | grep -q 'system directory /etc'
 # A recorded Workspace that later becomes unsafe blocks the rebuild.
 rm -rf "$HOME/projects/new-app"; ln -s "$HOME" "$HOME/projects/new-app"
 set +e

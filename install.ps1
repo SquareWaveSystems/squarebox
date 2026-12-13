@@ -1,5 +1,5 @@
 #!/usr/bin/env pwsh
-#Requires -Version 7.0
+#Requires -Version 7.2
 
 [CmdletBinding()]
 param(
@@ -7,8 +7,6 @@ param(
     [switch]$Build,
     [switch]$Adopt,
     [switch]$MountSsh,
-    [string]$MemoryLimit,
-    [string]$CpuLimit,
     [string]$InstallDir,
     [string]$WorkspaceDir,
     [ValidateSet('docker', 'podman')][string]$Runtime,
@@ -16,7 +14,10 @@ param(
     [string]$Tag,
     [string]$HomeVolume,
     [ValidateRange(1, 2147483647)][int]$Puid,
-    [ValidateRange(1, 2147483647)][int]$Pgid
+    [ValidateRange(1, 2147483647)][int]$Pgid,
+    # Declared last so positional calls that predate them bind as before.
+    [string]$MemoryLimit,
+    [string]$CpuLimit
 )
 
 $ErrorActionPreference = 'Stop'
@@ -233,15 +234,22 @@ function Get-UnsafeWorkspaceReason([string]$Path) {
     if (Test-PathWithin $install $workspace) { return "it contains the install directory $InstallDir" }
     if (Test-PathWithin $userHomeResolved $workspace) { return 'it contains your home directory' }
     if (Test-PathWithin $profileDir $workspace) { return 'it contains your PowerShell profile' }
-    if ((Test-PathWithin $workspace $install) -and -not (Test-PathWithin $workspace ([IO.Path]::Combine($install, 'workspace')))) {
+    if (Test-PathWithin $workspace $install) {
+        # The install directory's own workspace subdirectory is safe wherever
+        # the install lives, including under a hidden or system directory.
+        if (Test-PathWithin $workspace ([IO.Path]::Combine($install, 'workspace'))) { return $null }
         return "only the workspace subdirectory of $InstallDir may be used"
     }
-    if (Test-PathWithin $workspace $userHomeResolved) {
+    # A root home (HOME=/) must not exempt the whole filesystem.
+    $inHome = (Test-PathWithin $workspace $userHomeResolved) -and -not (Test-SamePath $userHomeResolved ([IO.Path]::GetPathRoot($userHomeResolved)))
+    if ($inHome) {
         $first = $workspace.Substring($userHomeResolved.TrimEnd([char[]]@('\', '/')).Length).TrimStart([char[]]@('\', '/')).Split([char[]]@('\', '/'))[0]
         if ($first.StartsWith('.')) { return "it is inside the hidden configuration directory $first in your home" }
         if ($IsWindows -and [string]::Equals($first, 'AppData', [StringComparison]::OrdinalIgnoreCase)) { return 'it is inside AppData' }
     }
-    if (-not $IsWindows) {
+    # A home directory can itself live under a listed system directory (for
+    # example /var/lib/jenkins); its non-hidden subdirectories are the user's.
+    if (-not $IsWindows -and -not $inHome) {
         foreach ($system in @('/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/private/etc', '/proc', '/run', '/sbin', '/sys', '/usr', '/var/lib', '/var/run', '/var/spool')) {
             if (Test-PathWithin $workspace $system) { return "it is inside the system directory $system" }
         }
@@ -901,18 +909,26 @@ function Get-RuntimeResource([string]$DockerField, [string]$PodmanField) {
     if ($LASTEXITCODE -eq 0 -and "$value".Trim() -cmatch '^[0-9]{1,20}$') { return [long]"$value".Trim() }
     return $null
 }
-function Test-RootlessControllerMissing([string]$Controller) {
-    if (-not $RootlessPodman) { return $false }
-    $controllers = (& $Runtime info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>$null | Select-Object -First 1)
-    return -not ("$controllers".Split(' ', [StringSplitOptions]::RemoveEmptyEntries) -ccontains $Controller)
+# Rootless Podman can only apply limits for cgroup controllers delegated to it.
+# Docker reports whether its cgroups support each limit; rootless Docker
+# without a delegated cpu controller, for example, reports no CFS quota.
+function Test-LimitControllerMissing([string]$Controller) {
+    if ($RootlessPodman) {
+        $controllers = (& $Runtime info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>$null | Select-Object -First 1)
+        return -not ("$controllers".Split(' ', [StringSplitOptions]::RemoveEmptyEntries) -ccontains $Controller)
+    }
+    if ($Runtime -cne 'docker') { return $false }
+    $field = if ($Controller -ceq 'memory') { '.MemoryLimit' } else { '.CPUCfsQuota' }
+    $value = (& $Runtime info --format "{{$field}}" 2>$null | Select-Object -First 1)
+    return "$value".Trim() -ceq 'false'
 }
 $EffectiveMemoryLimit = ''
 if ($MemoryLimit -ceq 'auto') {
     $memoryBytes = Get-RuntimeResource '.MemTotal' '.Host.MemTotal'
     if ($null -eq $memoryBytes -or $memoryBytes -lt 1073741824) {
         Write-Host 'Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one).'
-    } elseif (Test-RootlessControllerMissing 'memory') {
-        Write-Host 'Note: rootless Podman has no delegated memory controller; the Box has no memory limit.'
+    } elseif (Test-LimitControllerMissing 'memory') {
+        Write-Host "Note: the $Runtime runtime cannot apply a memory limit (no usable memory cgroup controller); the Box has no memory limit."
     } else {
         $EffectiveMemoryLimit = "$([long][Math]::Floor($memoryBytes * 3 / 4 / 1048576))m"
     }
@@ -923,8 +939,8 @@ if ($CpuLimit -ceq 'auto') {
     if ($null -eq $cpuCount) {
         Write-Host 'Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one).'
     } elseif ($cpuCount -ge 2) {
-        if (Test-RootlessControllerMissing 'cpu') {
-            Write-Host 'Note: rootless Podman has no delegated cpu controller; the Box has no CPU limit.'
+        if (Test-LimitControllerMissing 'cpu') {
+            Write-Host "Note: the $Runtime runtime cannot apply a CPU limit (no usable cpu cgroup controller); the Box has no CPU limit."
         } else { $EffectiveCpuLimit = "$($cpuCount - 1)" }
     }
 } elseif ($CpuLimit -cne '0') { $EffectiveCpuLimit = $CpuLimit }

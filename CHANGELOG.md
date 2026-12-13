@@ -39,10 +39,13 @@
   (`SQUAREBOX_FORWARD_SSH_AGENT=1`), so unattended AI agents cannot sign with
   your loaded keys by default. The choice is recorded in a new `FORMAT=3`
   Install identity; `FORMAT=1` and `FORMAT=2` state load with forwarding off
-  (ADR 0011).
+  (ADR 0011). On Bash and Git Bash an older `MOUNT_SSH=1`, which applied only
+  without an agent, is turned off with a note until confirmed again.
 - **Security:** the lifecycle adapters bound Box memory and CPU
   (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`, default `auto`), and
-  Compose defaults to an 8 GB memory limit.
+  Compose defaults to an 8 GB memory limit. `auto` skips a limit the runtime
+  cannot apply.
+- `install.ps1` requires PowerShell 7.2 or newer.
 - **Security:** both installers refuse a Workspace that contains your home or
   the install directory, sits in a hidden home or system directory, or (on
   Windows) holds your PowerShell profile, after resolving symlinks. These

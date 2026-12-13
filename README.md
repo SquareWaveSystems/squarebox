@@ -22,7 +22,7 @@ The installer detects your runtime and asks which to use if both are installed.
 curl -fsSL https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.sh | bash
 ```
 
-**Windows (PowerShell 7+)**
+**Windows (PowerShell 7.2+)**
 
 ```powershell
 irm https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.ps1 | iex

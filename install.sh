@@ -162,22 +162,30 @@ path_within() {
 # Prints why a Workspace would let Box processes change host-executed files,
 # or nothing when it is safe. The Workspace is read-write to every Box process.
 unsafe_workspace_reason() {
-	local workspace install home user_home rel first system
+	local workspace install home user_home rel first system in_home
 	workspace="$(canonical_host_path "$1")"
 	install="$(canonical_host_path "$INSTALL_DIR")"
 	home="$(canonical_host_path "$HOME")"; user_home="$(canonical_host_path "$USER_HOME")"
 	if is_root_state_path "$workspace"; then echo 'it is a filesystem root'; return; fi
 	if path_within "$install" "$workspace"; then echo "it contains the install directory $INSTALL_DIR"; return; fi
 	if path_within "$home" "$workspace" || path_within "$user_home" "$workspace"; then echo 'it contains your home directory'; return; fi
-	if path_within "$workspace" "$install" && ! path_within "$workspace" "$install/workspace"; then
+	if path_within "$workspace" "$install"; then
+		# The install directory's own workspace subdirectory is safe wherever the
+		# install lives, including under a hidden or system directory.
+		path_within "$workspace" "$install/workspace" && return
 		echo "only the workspace subdirectory of $INSTALL_DIR may be used"; return
 	fi
+	in_home=0
 	for home in "$home" "$user_home"; do
 		path_within "$workspace" "$home" || continue
+		# A root home (HOME=/) must not exempt the whole filesystem.
+		is_root_state_path "$home" || in_home=1
 		rel="${workspace:${#home}}"; rel="${rel#/}"; first="${rel%%/*}"
 		case "$first" in .*) echo "it is inside the hidden configuration directory ~/$first"; return ;; esac
 	done
-	if [ "$WINDOWS_BASH" != 1 ]; then
+	# A home directory can itself live under a listed system directory (for
+	# example /var/lib/jenkins); its non-hidden subdirectories are the user's.
+	if [ "$WINDOWS_BASH" != 1 ] && [ "$in_home" = 0 ]; then
 		for system in /bin /boot /dev /etc /lib /lib32 /lib64 /private/etc /proc /run /sbin /sys /usr /var/lib /var/run /var/spool; do
 			if path_within "$workspace" "$system"; then echo "it is inside the system directory $system"; return; fi
 		done
@@ -333,6 +341,14 @@ BUILD="${CLI_BUILD:-${SQUAREBOX_BUILD:-${STATE_BUILD:-0}}}"
 # unattended AI agents, so it is an explicit opt-in recorded for rebuilds.
 MOUNT_SSH="${SQUAREBOX_MOUNT_SSH:-${STATE_MOUNT_SSH:-0}}"
 case "$MOUNT_SSH" in 0|1) ;; *) echo "Error: SQUAREBOX_MOUNT_SSH must be 0 or 1 (got '$MOUNT_SSH')." >&2; exit 64 ;; esac
+# Before FORMAT=3 a forwarded agent took precedence, so MOUNT_SSH=1 only
+# mounted ~/.ssh when no agent was running. It now mounts private keys even
+# beside an agent, so an older record's opt-in is not carried forward
+# silently: the user must confirm it again.
+LEGACY_MOUNT_SSH_RESET=0
+if [ -z "${SQUAREBOX_MOUNT_SSH:-}" ] && [ "$HAD_STATE" = 1 ] && [ "$STATE_FORMAT" != 3 ] && [ "$STATE_MOUNT_SSH" = 1 ]; then
+	MOUNT_SSH=0; LEGACY_MOUNT_SSH_RESET=1
+fi
 # A forwarded agent lets every Box process, including unattended AI agents,
 # sign with every loaded key, so forwarding is also an explicit opt-in.
 FORWARD_SSH_AGENT="${SQUAREBOX_FORWARD_SSH_AGENT:-${STATE_FORWARD_SSH_AGENT:-0}}"
@@ -981,13 +997,20 @@ runtime_resource() {
 	fi
 	[[ "$value" =~ ^[0-9]{1,20}$ ]] && printf '%s' "$value"
 }
-rootless_controller_missing() {
-	# Rootless Podman can only apply limits for cgroup controllers delegated to it.
-	[ "$ROOTLESS_PODMAN" = 1 ] || return 1
-	case " $(rt_cmd info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>/dev/null || true) " in
-		*" $1 "*) return 1 ;;
-		*) return 0 ;;
-	esac
+limit_controller_missing() {
+	local field
+	# Rootless Podman can only apply limits for cgroup controllers delegated to
+	# it. Docker reports whether its cgroups support each limit; rootless Docker
+	# without a delegated cpu controller, for example, reports no CFS quota.
+	if [ "$ROOTLESS_PODMAN" = 1 ]; then
+		case " $(rt_cmd info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>/dev/null || true) " in
+			*" $1 "*) return 1 ;;
+			*) return 0 ;;
+		esac
+	fi
+	[ "$RUNTIME" = docker ] || return 1
+	case "$1" in memory) field=.MemoryLimit ;; cpu) field=.CPUCfsQuota ;; *) return 1 ;; esac
+	[ "$(rt_cmd info --format "{{$field}}" 2>/dev/null || true)" = false ]
 }
 EFFECTIVE_MEMORY_LIMIT=""; EFFECTIVE_CPU_LIMIT=""
 case "$MEMORY_LIMIT" in
@@ -996,8 +1019,8 @@ case "$MEMORY_LIMIT" in
 		_mem_bytes="$(runtime_resource .MemTotal .Host.MemTotal || true)"
 		if [ -z "$_mem_bytes" ] || [ "$_mem_bytes" -lt 1073741824 ]; then
 			echo "Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one)."
-		elif rootless_controller_missing memory; then
-			echo "Note: rootless Podman has no delegated memory controller; the Box has no memory limit."
+		elif limit_controller_missing memory; then
+			echo "Note: the $RUNTIME runtime cannot apply a memory limit (no usable memory cgroup controller); the Box has no memory limit."
 		else
 			EFFECTIVE_MEMORY_LIMIT="$((_mem_bytes * 3 / 4 / 1048576))m"
 		fi ;;
@@ -1010,8 +1033,8 @@ case "$CPU_LIMIT" in
 		if [ -z "$_cpu_count" ]; then
 			echo "Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one)."
 		elif [ "$_cpu_count" -lt 2 ]; then :
-		elif rootless_controller_missing cpu; then
-			echo "Note: rootless Podman has no delegated cpu controller; the Box has no CPU limit."
+		elif limit_controller_missing cpu; then
+			echo "Note: the $RUNTIME runtime cannot apply a CPU limit (no usable cpu cgroup controller); the Box has no CPU limit."
 		else
 			EFFECTIVE_CPU_LIMIT="$((_cpu_count - 1))"
 		fi ;;
@@ -1035,6 +1058,9 @@ RT_VOLUMES=(
 [ -f /etc/localtime ] && RT_VOLUMES+=(-v "$(bind_spec /etc/localtime /etc/localtime "$ro_bind_mode")")
 _agent_available=0
 [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ] && _agent_available=1
+if [ "$LEGACY_MOUNT_SSH_RESET" = 1 ]; then
+	echo "Note: this install recorded SQUAREBOX_MOUNT_SSH=1 when it only applied without a running SSH agent. It now mounts ~/.ssh (including private keys) whenever it is set, so it has been turned off. Rebuild with SQUAREBOX_MOUNT_SSH=1 to mount ~/.ssh again, or with SQUAREBOX_FORWARD_SSH_AGENT=1 to forward your agent."
+fi
 _agent_forwarded=0
 if [ "$FORWARD_SSH_AGENT" = 1 ] && [ "$_agent_available" = 1 ]; then
 	RT_VOLUMES+=(-v "$SSH_AUTH_SOCK:/tmp/ssh-agent.sock"); RT_OPTS+=(-e SSH_AUTH_SOCK=/tmp/ssh-agent.sock)

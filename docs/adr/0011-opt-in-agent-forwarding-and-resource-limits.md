@@ -35,6 +35,15 @@ keys (`ssh-add -c`).
 When forwarding is off or no socket is available, the ADR 0010
 `SQUAREBOX_MOUNT_SSH` opt-in still applies.
 
+Before `FORMAT=3` a running agent took precedence, so a recorded
+`MOUNT_SSH=1` mounted `~/.ssh` only when no agent was available. It now mounts
+the directory beside an available but unforwarded agent too. The Bash adapter
+therefore does not carry `MOUNT_SSH=1` forward from a `FORMAT=1` or
+`FORMAT=2` record: unless `SQUAREBOX_MOUNT_SSH` is set explicitly, it reads as
+`0`, install prints how to confirm it, and the republished `FORMAT=3` record
+holds `0`. Native PowerShell never forwarded an agent, so its `MOUNT_SSH`
+already had the new meaning and is kept.
+
 Native PowerShell never forwards an agent. It records `FORWARD_SSH_AGENT=0`
 and rejects an opt-in it cannot honor. `scripts/migrate-windows-adapter.ps1`
 clears the flag when converting a Git Bash identity to PowerShell.
@@ -50,9 +59,11 @@ Both adapters pass `--memory` and `--cpus` from `SQUAREBOX_MEMORY_LIMIT`
   single-CPU runtime). Measuring the runtime, not the host, sizes Docker
   Desktop VMs correctly.
 - `0` removes the limit.
-- When auto cannot measure the runtime, or rootless Podman lacks a delegated
-  `memory` or `cpu` cgroup controller, install prints a note and leaves that
-  limit unset instead of failing.
+- When auto cannot measure the runtime, rootless Podman lacks a delegated
+  `memory` or `cpu` cgroup controller, or Docker reports no memory-limit or
+  CFS-quota support (for example rootless Docker without a delegated `cpu`
+  controller), install prints a note and leaves that limit unset instead of
+  failing. An explicit value is passed through unchanged.
 
 The recorded value is the operator's setting, not the resolved number, so a
 resized runtime is re-measured on rebuild.
