@@ -227,7 +227,7 @@ suite_setup_editors() {
 	echo "opencode,pi" > /workspace/.squarebox/ai-tool
 	echo "micro,edit,fresh,helix,nvim" > /workspace/.squarebox/editors
 	echo "lazygit,gh-dash,yazi,elio" > /workspace/.squarebox/tuis
-	echo "tmux,zellij,herdr" > /workspace/.squarebox/multiplexer
+	echo "tmux,zellij,herdr,rex" > /workspace/.squarebox/multiplexer
 	echo "node,go" > /workspace/.squarebox/sdks
 	# Shell section (experimental): exercise the bash path here. The zsh
 	# install (apt zsh + Oh My Zsh + two plugin clones) is network-heavy and
@@ -280,6 +280,10 @@ suite_setup_editors() {
 	run_test "3.8a tmux installed" command -v tmux
 	run_test "3.8b zellij installed" command -v zellij
 	run_test "3.8c herdr installed" command -v herdr
+	run_test "3.8d rex installed" command -v rex
+	# Without the Managed-home opt-in marker the server is socket-only.
+	run_test "3.8e rex server starts" rex server start --log-format text
+	run_test_grep "3.8f rex server is not on the tailnet by default" "tailscale: disabled" rex server status
 
 	# 3.9 SDKs installed (via mise)
 	run_test "3.9a node installed (via mise)" command -v node

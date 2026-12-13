@@ -1334,12 +1334,13 @@ if $INTERACTIVE; then
 				tmux)   gum_selected="${gum_selected:+$gum_selected,}tmux" ;;
 				zellij) gum_selected="${gum_selected:+$gum_selected,}zellij" ;;
 				herdr)  gum_selected="${gum_selected:+$gum_selected,}herdr" ;;
+				rex)    gum_selected="${gum_selected:+$gum_selected,}rex" ;;
 			esac
 		done
 		gum_args=(--no-limit --header "Select terminal multiplexer:")
 		[ -n "$gum_selected" ] && gum_args+=(--selected "$gum_selected")
 		if ! selected=$(gum choose "${gum_args[@]}" \
-			"tmux" "zellij" "herdr"); then
+			"tmux" "zellij" "herdr" "rex"); then
 			cancel_setup
 		fi
 		mux_list=""
@@ -1349,7 +1350,7 @@ if $INTERACTIVE; then
 		done <<< "$selected"
 	else
 		echo "Select terminal multiplexer (comma-separated, or 'all', or press Enter to skip):"
-		for mux_item in "1:tmux:classic terminal multiplexer" "2:zellij:friendly terminal workspace" "3:herdr:agent multiplexer for coding agents"; do
+		for mux_item in "1:tmux:classic terminal multiplexer" "2:zellij:friendly terminal workspace" "3:herdr:agent multiplexer for coding agents" "4:rex:Rex server for the Rex Mac/iOS apps"; do
 			num="${mux_item%%:*}"; rest="${mux_item#*:}"; key="${rest%%:*}"; desc="${rest#*:}"
 			if [[ ",$mux_prev," == *",${key},"* ]]; then
 				echo "  ${num}) ${key} — ${desc} [installed]"
@@ -1357,19 +1358,20 @@ if $INTERACTIVE; then
 				echo "  ${num}) ${key} — ${desc}"
 			fi
 		done
-		read -rp "Selection [1,2,3/all/skip]: " mux_selection
+		read -rp "Selection [1,2,3,4/all/skip]: " mux_selection
 		if [ -z "$mux_selection" ] && [ -n "$mux_prev" ]; then
 			mux_list="$mux_prev"
 		else
 			mux_list=""
 			if [ "$mux_selection" = "all" ]; then
-				mux_list="tmux,zellij,herdr"
+				mux_list="tmux,zellij,herdr,rex"
 			elif [ -n "$mux_selection" ]; then
 				for item in $(echo "$mux_selection" | tr ',' ' '); do
 					case "$item" in
 						1) mux_list="${mux_list:+$mux_list,}tmux" ;;
 						2) mux_list="${mux_list:+$mux_list,}zellij" ;;
 						3) mux_list="${mux_list:+$mux_list,}herdr" ;;
+						4) mux_list="${mux_list:+$mux_list,}rex" ;;
 					esac
 				done
 			fi
@@ -1902,6 +1904,140 @@ install_herdr() {
 	run_with_spinner "Installing Herdr..." _install_herdr_inner
 }
 
+# Rex (Superlogical) is published only through the vendor's signed APT
+# repository, not GitHub releases (ADR 0012). The repository is never added to
+# the Box's system sources: an unrelated vendor outage must not break Box-tier
+# apt_install calls. Instead an unprivileged, private APT configuration (its
+# own source list, keyring, lists and cache under SB_TMPDIR) authenticates the
+# signed index and downloads exactly one rex .deb, which is then installed
+# through apt_install like the verified PowerShell .deb. The signing key is
+# trusted only when its primary-key fingerprint set matches the pin exactly.
+# To rotate, verify the new fingerprint out-of-band (see SECURITY.md).
+SB_REX_APT_URL="https://pkgs.superlogical.com/rex/apt"
+SB_REX_APT_SUITE="stable"
+SB_REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
+SB_REX_KEY_FINGERPRINTS="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
+
+_rex_verify_key() {
+	local file="$1" gnupg_home="$2" actual want
+	# shellcheck disable=SC2086 # split the space-separated fingerprint set
+	want=$(printf '%s\n' $SB_REX_KEY_FINGERPRINTS | tr '[:lower:]' '[:upper:]' | sort -u | paste -sd' ' -)
+	[ -n "$want" ] || { echo "Error: no expected fingerprint configured for the Rex APT key" >&2; return 1; }
+	actual=$(GNUPGHOME="$gnupg_home" gpg --batch --quiet --show-keys --with-colons "$file" 2>/dev/null \
+		| awk -F: '$1 == "pub" { want_fpr = 1; next } want_fpr && $1 == "fpr" { print $10; want_fpr = 0 }' \
+		| sort -u | paste -sd' ' -)
+	if [ "$actual" != "$want" ]; then
+		echo "Error: Rex APT signing key fingerprint mismatch" >&2
+		echo "  expected: ${want}" >&2
+		echo "  actual:   ${actual:-<none>}" >&2
+		return 1
+	fi
+}
+
+_install_rex_inner() {
+	local work log deb package
+	local -a debs apt_opts
+	work=$(mktemp -d "$SB_TMPDIR/rex.XXXXXX") || return 1
+	mkdir -p "$work/lists/partial" "$work/cache/archives/partial" \
+		"$work/etc/sources.list.d" "$work/etc/preferences.d" "$work/download" || return 1
+	mkdir -m 700 "$work/gnupg" || return 1
+
+	if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$work/rex.asc" "$SB_REX_KEY_URL"; then
+		echo "Error: failed to download the Rex APT signing key from $SB_REX_KEY_URL" >&2
+		return 1
+	fi
+	_rex_verify_key "$work/rex.asc" "$work/gnupg" || return 1
+	if ! GNUPGHOME="$work/gnupg" gpg --batch --yes --dearmor -o "$work/rex.gpg" < "$work/rex.asc"; then
+		echo "Error: could not convert the verified Rex APT signing key" >&2
+		return 1
+	fi
+	printf 'deb [signed-by=%s] %s %s main\n' "$work/rex.gpg" "$SB_REX_APT_URL" "$SB_REX_APT_SUITE" \
+		> "$work/etc/rex.list" || return 1
+
+	apt_opts=(
+		-o "Dir::Etc::SourceList=$work/etc/rex.list"
+		-o "Dir::Etc::SourceParts=$work/etc/sources.list.d"
+		-o "Dir::Etc::Preferences=$work/etc/preferences"
+		-o "Dir::Etc::PreferencesParts=$work/etc/preferences.d"
+		-o "Dir::State::Lists=$work/lists"
+		-o "Dir::Cache=$work/cache"
+		-o "Dir::Cache::pkgcache="
+		-o "Dir::Cache::srcpkgcache="
+		-o "APT::Sandbox::User=$(id -un)"
+		-o "Debug::NoLocking=1"
+		-o "Acquire::Languages=none"
+		-o "Acquire::AllowInsecureRepositories=false"
+		-o "Acquire::AllowDowngradeToInsecureRepositories=false"
+		-o "APT::Get::AllowUnauthenticated=false"
+	)
+	# Index authentication (InRelease signature against the pinned keyring) and
+	# the .deb's hash against that authenticated index are enforced by APT.
+	if ! log=$(apt-get "${apt_opts[@]}" -qq update 2>&1); then
+		echo "Error: Rex APT index refresh or signature verification failed" >&2
+		printf '%s\n' "$log" | tail -30 >&2
+		return 1
+	fi
+	if ! log=$(cd "$work/download" && apt-get "${apt_opts[@]}" -qq download rex 2>&1); then
+		echo "Error: failed to download an authenticated Rex package" >&2
+		printf '%s\n' "$log" | tail -30 >&2
+		return 1
+	fi
+	debs=("$work"/download/rex_*.deb)
+	if [ "${#debs[@]}" -ne 1 ] || [ ! -f "${debs[0]}" ] || [ -L "${debs[0]}" ]; then
+		echo "Error: expected exactly one downloaded Rex package" >&2
+		return 1
+	fi
+	deb=${debs[0]}
+	package=$(dpkg-deb -f "$deb" Package 2>/dev/null) || package=""
+	[ "$package" = rex ] || { echo "Error: downloaded package is not rex: ${package:-<unreadable>}" >&2; return 1; }
+
+	apt_install "$deb" || return 1
+	command -v rex >/dev/null 2>&1 || { echo "Error: rex not observable after install" >&2; return 1; }
+}
+
+install_rex() {
+	if command -v rex &>/dev/null; then
+		echo "Rex already installed, skipping."
+		return 0
+	fi
+	run_with_spinner "Installing Rex..." _install_rex_inner
+}
+
+# Tailscale exposure is a separate, explicit opt-in recorded as a Managed-home
+# marker that the entrypoint turns into `rex server start --tailscale` at every
+# Box start. Only the node owner is admitted (Rex's default). Non-interactive
+# runs never change the marker; a symlinked marker is refused.
+configure_rex_tailscale() {
+	local marker="$HOME/.squarebox-rex-tailscale" want=false
+	$INTERACTIVE || return 0
+	if [ -L "$marker" ] || { [ -e "$marker" ] && [ ! -f "$marker" ]; }; then
+		echo "ERROR: Rex Tailscale marker is not a regular file: $marker" >&2
+		return 1
+	fi
+	if $HAS_GUM; then
+		local current=false
+		[ -f "$marker" ] && current=true
+		gum_confirm_or_cancel \
+			"Serve Rex to your Mac/iPhone over Tailscale? (signs this Box in as a tailnet device)" \
+			--default="$current" && want=true
+	else
+		local current=n answer
+		[ -f "$marker" ] && current=y
+		read -rp "Serve Rex to your Mac/iPhone over Tailscale? [y/n] (current: $current): " answer
+		answer=${answer:-$current}
+		[[ "$answer" =~ ^[Yy] ]] && want=true
+	fi
+	if $want; then
+		: > "$marker" || return 1
+		echo "Rex Tailscale enabled. Start or restart the server with:"
+		echo "  rex server stop; rex server start --tailscale"
+		echo "then open the sign-in link shown by 'rex server status' (first time only)."
+	elif [ -f "$marker" ]; then
+		rm -f -- "$marker" || return 1
+		echo "Rex Tailscale disabled; it takes effect when the server next starts."
+	fi
+}
+
 installed_mux=()
 committed_mux=()
 for mux in $(echo "$mux_list" | tr ',' ' '); do
@@ -1925,6 +2061,14 @@ for mux in $(echo "$mux_list" | tr ',' ' '); do
 			else
 				record_failure "Herdr installation failed; new Selection was not committed"
 				[[ ",$mux_prev," == *",herdr,"* ]] && committed_mux+=("herdr")
+			fi
+			;;
+		rex)
+			if install_rex; then installed_mux+=("rex"); committed_mux+=("rex")
+				configure_rex_tailscale || record_failure "Rex Tailscale preference could not be saved"
+			else
+				record_failure "Rex installation failed; new Selection was not committed"
+				[[ ",$mux_prev," == *",rex,"* ]] && committed_mux+=("rex")
 			fi
 			;;
 	esac
