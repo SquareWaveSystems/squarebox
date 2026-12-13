@@ -30,11 +30,20 @@ Usage: install.sh [--edge] [--build] [--adopt] [--verbose]
 
 Configuration: SQUAREBOX_DIR, SQUAREBOX_WORKSPACE, SQUAREBOX_RUNTIME,
 SQUAREBOX_IMAGE, SQUAREBOX_TAG, SQUAREBOX_HOME_VOLUME, SQUAREBOX_MOUNT_SSH,
+SQUAREBOX_FORWARD_SSH_AGENT, SQUAREBOX_MEMORY_LIMIT, SQUAREBOX_CPU_LIMIT,
 PUID, and PGID. Omitted values on rebuild are read from the recorded Install
 identity.
 
+SQUAREBOX_FORWARD_SSH_AGENT=1 opts in to forwarding the host SSH agent socket
+(with read-only ~/.ssh/config and known_hosts); Box processes, including
+unattended AI agents, can then sign with every loaded key. 0 turns it off.
+
 SQUAREBOX_MOUNT_SSH=1 opts in to mounting ~/.ssh (including private keys)
 read-only when no SSH agent socket is forwarded; 0 turns it back off.
+
+SQUAREBOX_MEMORY_LIMIT (for example 8g or 4096m) and SQUAREBOX_CPU_LIMIT (for
+example 4 or 2.5) bound the Box. The default, auto, leaves the host a share of
+memory and one CPU; 0 removes the limit.
 EOF
 }
 
@@ -86,8 +95,9 @@ STATE_IMAGE_REF=""; STATE_IMAGE_ID=""; STATE_IMAGE_DIGEST=""; STATE_SOURCE_REF="
 STATE_SOURCE_COMMIT=""; STATE_RELEASE_TAG=""; STATE_REQUESTED_TAG=""
 STATE_PUID=""; STATE_PGID=""; STATE_BUILD=""; STATE_EDGE=""
 STATE_SHELL_INIT=""; STATE_SHELL_RC=""; STATE_ORIGIN=""; STATE_HOME_VOLUME_ADOPTED=0; STATE_MOUNT_SSH=0
+STATE_FORWARD_SSH_AGENT=0; STATE_MEMORY_LIMIT=auto; STATE_CPU_LIMIT=auto
 
-STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH"
+STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT"
 STATE_SCHEMA_VALID=1
 
 invalid_state() {
@@ -123,10 +133,70 @@ same_state_path() {
 valid_state_id() {
 	[[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 2147483647 ]
 }
+# Resolve symlinks in the longest existing prefix; the runtime bind-mounts
+# the resolved directory, so overlap checks must compare resolved paths.
+canonical_host_path() {
+	local path="$1" suffix="" resolved
+	while [ -n "$path" ] && [ ! -d "$path" ]; do
+		# A missing drive or other slash-free prefix cannot be resolved further.
+		case "$path" in */*) ;; *) printf '%s' "$1"; return ;; esac
+		suffix="/${path##*/}$suffix"; path="${path%/*}"
+	done
+	[ -n "$path" ] || path=/
+	resolved="$(cd -- "$path" 2>/dev/null && pwd -P)" || resolved="$path"
+	if [ "$WINDOWS_BASH" = 1 ]; then resolved="$(cygpath -m "$resolved" 2>/dev/null || printf '%s' "$resolved")"; fi
+	if [ -z "$suffix" ]; then printf '%s' "$resolved"
+	else printf '%s%s' "${resolved%/}" "$suffix"
+	fi
+}
+# True when $1 is $2 or lies beneath it.
+path_within() {
+	local child="$1" parent="$2"
+	if [ "$WINDOWS_BASH" = 1 ]; then
+		child="$(printf '%s' "$child" | tr '[:upper:]' '[:lower:]')"; parent="$(printf '%s' "$parent" | tr '[:upper:]' '[:lower:]')"
+	fi
+	[ "$parent" = / ] && return 0
+	parent="${parent%/}"
+	[ "$child" = "$parent" ] || [ "${child#"$parent"/}" != "$child" ]
+}
+# Prints why a Workspace would let Box processes change host-executed files,
+# or nothing when it is safe. The Workspace is read-write to every Box process.
+unsafe_workspace_reason() {
+	local workspace install home user_home rel first system
+	workspace="$(canonical_host_path "$1")"
+	install="$(canonical_host_path "$INSTALL_DIR")"
+	home="$(canonical_host_path "$HOME")"; user_home="$(canonical_host_path "$USER_HOME")"
+	if is_root_state_path "$workspace"; then echo 'it is a filesystem root'; return; fi
+	if path_within "$install" "$workspace"; then echo "it contains the install directory $INSTALL_DIR"; return; fi
+	if path_within "$home" "$workspace" || path_within "$user_home" "$workspace"; then echo 'it contains your home directory'; return; fi
+	if path_within "$workspace" "$install" && ! path_within "$workspace" "$install/workspace"; then
+		echo "only the workspace subdirectory of $INSTALL_DIR may be used"; return
+	fi
+	for home in "$home" "$user_home"; do
+		path_within "$workspace" "$home" || continue
+		rel="${workspace:${#home}}"; rel="${rel#/}"; first="${rel%%/*}"
+		case "$first" in .*) echo "it is inside the hidden configuration directory ~/$first"; return ;; esac
+	done
+	if [ "$WINDOWS_BASH" != 1 ]; then
+		for system in /bin /boot /dev /etc /lib /lib32 /lib64 /private/etc /proc /run /sbin /sys /usr /var/lib /var/run /var/spool; do
+			if path_within "$workspace" "$system"; then echo "it is inside the system directory $system"; return; fi
+		done
+	fi
+}
+# auto derives a limit from the runtime's resources; 0 removes the limit.
+valid_memory_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,8}[mg])$ ]]; }
+valid_cpu_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$ ]]; }
+# Fields a readable older FORMAT predates; each reads at its default.
+state_field_absent_in_format() {
+	case "$1:$2" in
+		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 validate_state_schema() {
 	local file="$1"
 	STATE_SCHEMA_VALID=1
-	case "$STATE_FORMAT" in 1|2) ;; *) invalid_state "$file" 'FORMAT must be 1 or 2' ;; esac
+	case "$STATE_FORMAT" in 1|2|3) ;; *) invalid_state "$file" 'FORMAT must be 1, 2, or 3' ;; esac
 	[[ "$STATE_INSTALL_ID" =~ ^[A-Za-z0-9._-]{8,128}$ ]] || invalid_state "$file" 'invalid INSTALL_ID'
 	case "$STATE_RUNTIME" in docker|podman) ;; *) invalid_state "$file" 'invalid RUNTIME' ;; esac
 	same_state_path "$STATE_INSTALL_DIR" "$INSTALL_DIR" || invalid_state "$file" "path mismatch: $STATE_INSTALL_DIR != $INSTALL_DIR"
@@ -161,6 +231,9 @@ validate_state_schema() {
 		*) invalid_state "$file" 'invalid BUILD, EDGE, or HOME_VOLUME_ADOPTED flag' ;;
 	esac
 	case "$STATE_MOUNT_SSH" in 0|1) ;; *) invalid_state "$file" 'invalid MOUNT_SSH flag' ;; esac
+	case "$STATE_FORWARD_SSH_AGENT" in 0|1) ;; *) invalid_state "$file" 'invalid FORWARD_SSH_AGENT flag' ;; esac
+	valid_memory_limit "$STATE_MEMORY_LIMIT" || invalid_state "$file" 'invalid MEMORY_LIMIT'
+	valid_cpu_limit "$STATE_CPU_LIMIT" || invalid_state "$file" 'invalid CPU_LIMIT'
 	[ "$STATE_ORIGIN" = "$REPO" ] || invalid_state "$file" 'noncanonical ORIGIN'
 	if [ "$STATE_EDGE" = 1 ]; then
 		[ -z "$STATE_RELEASE_TAG" ] && [ -z "$STATE_REQUESTED_TAG" ] \
@@ -200,7 +273,7 @@ load_state() {
 		key="${line%%=*}"; value="${line#*=}"
 		[ "$key" != "$line" ] || { echo "Error: malformed Install identity: $file" >&2; return 1; }
 		case "$key" in
-			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH) ;;
+			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT) ;;
 			*) echo "Error: malformed Install identity: $file (unknown field '$key')" >&2; return 1 ;;
 		esac
 		case "|$seen|" in *"|$key|"*) echo "Error: malformed Install identity: $file (duplicate field '$key')" >&2; return 1 ;; esac
@@ -219,17 +292,23 @@ load_state() {
 			SHELL_INIT) STATE_SHELL_INIT="$value" ;; SHELL_RC) STATE_SHELL_RC="$value" ;;
 			ORIGIN) STATE_ORIGIN="$value" ;; HOME_VOLUME_ADOPTED) STATE_HOME_VOLUME_ADOPTED="$value" ;;
 			MOUNT_SSH) STATE_MOUNT_SSH="$value" ;;
+			FORWARD_SSH_AGENT) STATE_FORWARD_SSH_AGENT="$value" ;;
+			MEMORY_LIMIT) STATE_MEMORY_LIMIT="$value" ;; CPU_LIMIT) STATE_CPU_LIMIT="$value" ;;
 		esac
 	done <"$file"
 	for expected in $STATE_KEYS; do
-		# FORMAT=1 predates MOUNT_SSH; its absence there is the default opt-out.
-		[ "$expected" = MOUNT_SSH ] && [ "$STATE_FORMAT" = 1 ] && continue
+		# An older FORMAT predates some fields: they must be absent and read at
+		# their defaults (MOUNT_SSH/FORWARD_SSH_AGENT off, resource limits auto).
+		if state_field_absent_in_format "$expected" "$STATE_FORMAT"; then
+			case "|$seen|" in *"|$expected|"*) echo "Error: malformed Install identity: $file ($expected is not part of FORMAT=$STATE_FORMAT)" >&2; return 1 ;; esac
+			case "$expected" in
+				MOUNT_SSH) STATE_MOUNT_SSH=0 ;; FORWARD_SSH_AGENT) STATE_FORWARD_SSH_AGENT=0 ;;
+				MEMORY_LIMIT) STATE_MEMORY_LIMIT=auto ;; CPU_LIMIT) STATE_CPU_LIMIT=auto ;;
+			esac
+			continue
+		fi
 		case "|$seen|" in *"|$expected|"*) ;; *) echo "Error: malformed Install identity: $file (missing field '$expected')" >&2; return 1 ;; esac
 	done
-	if [ "$STATE_FORMAT" = 1 ]; then
-		case "|$seen|" in *"|MOUNT_SSH|"*) echo "Error: malformed Install identity: $file (MOUNT_SSH requires FORMAT=2)" >&2; return 1 ;; esac
-		STATE_MOUNT_SSH=0
-	fi
 	validate_state_schema "$file"
 }
 
@@ -254,6 +333,14 @@ BUILD="${CLI_BUILD:-${SQUAREBOX_BUILD:-${STATE_BUILD:-0}}}"
 # unattended AI agents, so it is an explicit opt-in recorded for rebuilds.
 MOUNT_SSH="${SQUAREBOX_MOUNT_SSH:-${STATE_MOUNT_SSH:-0}}"
 case "$MOUNT_SSH" in 0|1) ;; *) echo "Error: SQUAREBOX_MOUNT_SSH must be 0 or 1 (got '$MOUNT_SSH')." >&2; exit 64 ;; esac
+# A forwarded agent lets every Box process, including unattended AI agents,
+# sign with every loaded key, so forwarding is also an explicit opt-in.
+FORWARD_SSH_AGENT="${SQUAREBOX_FORWARD_SSH_AGENT:-${STATE_FORWARD_SSH_AGENT:-0}}"
+case "$FORWARD_SSH_AGENT" in 0|1) ;; *) echo "Error: SQUAREBOX_FORWARD_SSH_AGENT must be 0 or 1 (got '$FORWARD_SSH_AGENT')." >&2; exit 64 ;; esac
+MEMORY_LIMIT="${SQUAREBOX_MEMORY_LIMIT:-${STATE_MEMORY_LIMIT:-auto}}"
+valid_memory_limit "$MEMORY_LIMIT" || { echo "Error: SQUAREBOX_MEMORY_LIMIT must be auto, 0, or a size such as 8g or 4096m (got '$MEMORY_LIMIT')." >&2; exit 64; }
+CPU_LIMIT="${SQUAREBOX_CPU_LIMIT:-${STATE_CPU_LIMIT:-auto}}"
+valid_cpu_limit "$CPU_LIMIT" || { echo "Error: SQUAREBOX_CPU_LIMIT must be auto, 0, or a CPU count such as 4 or 2.5 (got '$CPU_LIMIT')." >&2; exit 64; }
 if [ "$HAD_STATE" = 1 ] && [ "$HOME_VOLUME" != "$STATE_HOME_VOLUME" ]; then
 	echo "Error: cannot change the recorded Managed-home name during rebuild; uninstall this identity first." >&2; exit 1
 fi
@@ -292,6 +379,12 @@ if is_root_state_path "$INSTALL_DIR" || same_state_path "$INSTALL_DIR" "$USER_HO
 fi
 if is_root_state_path "$WORKSPACE_DIR" || same_state_path "$WORKSPACE_DIR" "$INSTALL_DIR" || same_state_path "$WORKSPACE_DIR" "$USER_HOME" || same_state_path "$WORKSPACE_DIR" "$HOME"; then
 	echo "Error: unsafe Workspace path '$WORKSPACE_DIR'." >&2; exit 64
+fi
+_workspace_reason="$(unsafe_workspace_reason "$WORKSPACE_DIR")"
+if [ -n "$_workspace_reason" ]; then
+	echo "Error: unsafe Workspace path '$WORKSPACE_DIR': $_workspace_reason." >&2
+	echo "       Box processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Set SQUAREBOX_WORKSPACE to a dedicated project directory." >&2
+	exit 64
 fi
 same_state_path "$GIT_CONFIG_DIR" "$INSTALL_DIR/.squarebox/identity/git" || { echo "Error: private Git identity path escaped managed state." >&2; exit 64; }
 [[ "$HOME_VOLUME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Error: invalid Managed-home name '$HOME_VOLUME'." >&2; exit 64; }
@@ -878,6 +971,54 @@ if [ "$RUNTIME" = podman ]; then
 	# identity. Bare keep-id instead preserves a non-1000 host UID inside the Box.
 	[ "$ROOTLESS_PODMAN" = 1 ] && RT_OPTS+=(--userns=keep-id:uid=1000,gid=1000)
 fi
+# Bound memory and CPU so a runaway build or agent cannot starve the host.
+# auto keeps a quarter of the runtime's memory and one CPU for the host; the
+# runtime's own totals are used so Docker Desktop VMs are measured correctly.
+runtime_resource() {
+	local docker_field="$1" podman_field="$2" value
+	if [ "$RUNTIME" = podman ]; then value="$(rt_cmd info --format "{{$podman_field}}" 2>/dev/null || true)"
+	else value="$(rt_cmd info --format "{{$docker_field}}" 2>/dev/null || true)"
+	fi
+	[[ "$value" =~ ^[0-9]{1,20}$ ]] && printf '%s' "$value"
+}
+rootless_controller_missing() {
+	# Rootless Podman can only apply limits for cgroup controllers delegated to it.
+	[ "$ROOTLESS_PODMAN" = 1 ] || return 1
+	case " $(rt_cmd info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>/dev/null || true) " in
+		*" $1 "*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
+EFFECTIVE_MEMORY_LIMIT=""; EFFECTIVE_CPU_LIMIT=""
+case "$MEMORY_LIMIT" in
+	0) ;;
+	auto)
+		_mem_bytes="$(runtime_resource .MemTotal .Host.MemTotal || true)"
+		if [ -z "$_mem_bytes" ] || [ "$_mem_bytes" -lt 1073741824 ]; then
+			echo "Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one)."
+		elif rootless_controller_missing memory; then
+			echo "Note: rootless Podman has no delegated memory controller; the Box has no memory limit."
+		else
+			EFFECTIVE_MEMORY_LIMIT="$((_mem_bytes * 3 / 4 / 1048576))m"
+		fi ;;
+	*) EFFECTIVE_MEMORY_LIMIT="$MEMORY_LIMIT" ;;
+esac
+case "$CPU_LIMIT" in
+	0) ;;
+	auto)
+		_cpu_count="$(runtime_resource .NCPU .Host.CPUs || true)"
+		if [ -z "$_cpu_count" ]; then
+			echo "Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one)."
+		elif [ "$_cpu_count" -lt 2 ]; then :
+		elif rootless_controller_missing cpu; then
+			echo "Note: rootless Podman has no delegated cpu controller; the Box has no CPU limit."
+		else
+			EFFECTIVE_CPU_LIMIT="$((_cpu_count - 1))"
+		fi ;;
+	*) EFFECTIVE_CPU_LIMIT="$CPU_LIMIT" ;;
+esac
+[ -z "$EFFECTIVE_MEMORY_LIMIT" ] || RT_OPTS+=("--memory=$EFFECTIVE_MEMORY_LIMIT")
+[ -z "$EFFECTIVE_CPU_LIMIT" ] || RT_OPTS+=("--cpus=$EFFECTIVE_CPU_LIMIT")
 bind_spec() {
 	local src="$1" dst="$2" mode="${3:-$bind_mode}"
 	if [ -n "$mode" ]; then printf '%s:%s:%s' "$src" "$dst" "$mode"; else printf '%s:%s' "$src" "$dst"; fi
@@ -892,15 +1033,25 @@ RT_VOLUMES=(
 	-v "$(bind_spec "$INSTALL_DIR/.config/lazygit" /home/dev/.config/lazygit)"
 )
 [ -f /etc/localtime ] && RT_VOLUMES+=(-v "$(bind_spec /etc/localtime /etc/localtime "$ro_bind_mode")")
-if [ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+_agent_available=0
+[ -n "${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ] && _agent_available=1
+_agent_forwarded=0
+if [ "$FORWARD_SSH_AGENT" = 1 ] && [ "$_agent_available" = 1 ]; then
 	RT_VOLUMES+=(-v "$SSH_AUTH_SOCK:/tmp/ssh-agent.sock"); RT_OPTS+=(-e SSH_AUTH_SOCK=/tmp/ssh-agent.sock)
 	[ -f "$USER_HOME/.ssh/config" ] && RT_VOLUMES+=(-v "$(bind_spec "$USER_HOME/.ssh/config" /home/dev/.ssh/config "$ro_bind_mode")")
 	[ -f "$USER_HOME/.ssh/known_hosts" ] && RT_VOLUMES+=(-v "$(bind_spec "$USER_HOME/.ssh/known_hosts" /home/dev/.ssh/known_hosts "$ro_bind_mode")")
+	_agent_forwarded=1
+elif [ "$FORWARD_SSH_AGENT" = 1 ]; then
+	echo "Note: SSH agent forwarding is enabled (SQUAREBOX_FORWARD_SSH_AGENT=1) but no agent socket is available."
+fi
+if [ "$_agent_forwarded" = 1 ]; then :
 elif [ -d "$USER_HOME/.ssh" ] && [ "$MOUNT_SSH" = 1 ]; then
-	echo "Note: SSH agent unavailable; mounting ~/.ssh read-only (SQUAREBOX_MOUNT_SSH=1)."
+	echo "Note: SSH agent not forwarded; mounting ~/.ssh read-only (SQUAREBOX_MOUNT_SSH=1)."
 	RT_VOLUMES+=(-v "$(bind_spec "$USER_HOME/.ssh" /home/dev/.ssh "$ro_bind_mode")")
+elif [ "$_agent_available" = 1 ]; then
+	echo "Note: your SSH agent is not forwarded into the Box. Rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1 to forward it; every Box process, including unattended AI agents, can then sign with your loaded keys (prefer keys added with ssh-add -c)."
 elif [ -d "$USER_HOME/.ssh" ]; then
-	echo "Note: SSH agent unavailable and ~/.ssh is not mounted. Start an SSH agent, or rebuild with SQUAREBOX_MOUNT_SSH=1 to mount ~/.ssh (including private keys) read-only."
+	echo "Note: no SSH agent is forwarded and ~/.ssh is not mounted. Start an agent and rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1, or rebuild with SQUAREBOX_MOUNT_SSH=1 to mount ~/.ssh (including private keys) read-only."
 fi
 
 echo "Creating Candidate Box..."
@@ -928,14 +1079,15 @@ write_state() {
 		case "$value" in *$'\n'*|*$'\r'*) echo "Error: newline in Install identity value." >&2; return 1 ;; esac
 	done
 	{
-		printf 'FORMAT=2\nINSTALL_ID=%s\nRUNTIME=%s\n' "$INSTALL_ID" "$RUNTIME"
+		printf 'FORMAT=3\nINSTALL_ID=%s\nRUNTIME=%s\n' "$INSTALL_ID" "$RUNTIME"
 		printf 'INSTALL_DIR=%s\nWORKSPACE_DIR=%s\nGIT_CONFIG_DIR=%s\n' "$INSTALL_DIR" "$WORKSPACE_DIR" "$GIT_CONFIG_DIR"
 		printf 'HOME_VOLUME=%s\nCONTAINER_NAME=%s\nIMAGE_ALIAS=%s\n' "$HOME_VOLUME" "$CONTAINER_NAME" "$IMAGE_ALIAS"
 		printf 'IMAGE_REPOSITORY=%s\nIMAGE_REF=%s\nIMAGE_ID=%s\nIMAGE_DIGEST=%s\n' "$IMAGE_REPOSITORY" "$IMAGE_REF" "$IMAGE_ID" "$IMAGE_DIGEST"
 		printf 'SOURCE_REF=%s\nSOURCE_COMMIT=%s\nRELEASE_TAG=%s\nREQUESTED_TAG=%s\n' "$SOURCE_REF" "$SOURCE_COMMIT" "$RELEASE_TAG" "$REQUESTED_TAG"
 		printf 'PUID=%s\nPGID=%s\nBUILD=%s\nEDGE=%s\n' "$PUID" "$PGID" "$BUILD" "$EDGE"
 		printf 'SHELL_INIT=%s\nSHELL_RC=%s\nORIGIN=%s\nHOME_VOLUME_ADOPTED=%s\n' "$SHELL_INIT" "$SHELL_RC" "$REPO" "$HOME_VOLUME_ADOPTED"
-		printf 'MOUNT_SSH=%s\n' "$MOUNT_SSH"
+		printf 'MOUNT_SSH=%s\nFORWARD_SSH_AGENT=%s\n' "$MOUNT_SSH" "$FORWARD_SSH_AGENT"
+		printf 'MEMORY_LIMIT=%s\nCPU_LIMIT=%s\n' "$MEMORY_LIMIT" "$CPU_LIMIT"
 	} >"$tmp"
 	chmod 600 "$tmp" 2>/dev/null || true
 	if ! load_state "$tmp"; then rm -f -- "$tmp"; return 1; fi

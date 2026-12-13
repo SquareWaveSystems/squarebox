@@ -35,6 +35,20 @@
   `SQUAREBOX_MOUNT_SSH=1` (or `-MountSsh` on PowerShell). The choice is
   recorded in a new `FORMAT=2` Install identity; `FORMAT=1` state loads as
   opted out. Releases before v1.3 cannot read `FORMAT=2` state (ADR 0010).
+- **Security:** SSH agent forwarding is now opt-in
+  (`SQUAREBOX_FORWARD_SSH_AGENT=1`), so unattended AI agents cannot sign with
+  your loaded keys by default. The choice is recorded in a new `FORMAT=3`
+  Install identity; `FORMAT=1` and `FORMAT=2` state load with forwarding off
+  (ADR 0011).
+- **Security:** the lifecycle adapters bound Box memory and CPU
+  (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`, default `auto`), and
+  Compose defaults to an 8 GB memory limit.
+- **Security:** both installers refuse a Workspace that contains your home or
+  the install directory, sits in a hidden home or system directory, or (on
+  Windows) holds your PowerShell profile, after resolving symlinks. These
+  would let Box processes change files the host executes.
+- SECURITY.md documents running unattended AI agents: host-side Git hooks in
+  the Workspace, scoped credentials, and server deployment.
 - **Security:** the image build verifies the GitHub CLI and Eza APT signing
   keys against pinned primary-key fingerprints and fetches the Eza key from an
   immutable commit; a mismatch fails the build.

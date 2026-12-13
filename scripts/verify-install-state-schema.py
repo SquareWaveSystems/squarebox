@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = json.loads((ROOT / "scripts/lib/install-state-schema.json").read_text())
 EXPECTED = SCHEMA["fields"]
 FORMAT = SCHEMA["format"]
-LEGACY_ABSENT = SCHEMA["readable_formats"]["1"]["absent_fields"]
+READABLE = SCHEMA["readable_formats"]
 
 
 def require(condition: bool, message: str) -> None:
@@ -70,23 +70,36 @@ for name in ("install.ps1", "uninstall.ps1"):
     require("$State.EDGE -eq '1' -and $State.BUILD -ne '1'" in text,
             f"{name} does not enforce EDGE requires BUILD")
 
-require(LEGACY_ABSENT == {"MOUNT_SSH": "0"}, "FORMAT=1 compatibility defaults changed")
+NEW_IN_3 = {"FORWARD_SSH_AGENT": "0", "MEMORY_LIMIT": "auto", "CPU_LIMIT": "auto"}
+require(READABLE["1"]["absent_fields"] == {"MOUNT_SSH": "0", **NEW_IN_3},
+        "FORMAT=1 compatibility defaults changed")
+require(READABLE["2"]["absent_fields"] == NEW_IN_3, "FORMAT=2 compatibility defaults changed")
+require(READABLE[str(FORMAT)]["absent_fields"] == {}, f"FORMAT={FORMAT} must define every field")
 require(f"printf 'FORMAT={FORMAT}\\n" in bash_writer, f"install.sh does not write FORMAT={FORMAT}")
 require(f"'FORMAT={FORMAT}'" in ps_writer, f"install.ps1 does not write FORMAT={FORMAT}")
+BASH_ABSENT = "MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2"
+require(sorted(BASH_ABSENT.split("|")) == sorted(
+    f"{field}:{fmt}" for fmt, spec in READABLE.items() for field in spec["absent_fields"]),
+    "verifier's Bash absent-field table differs from the schema")
 for name in ("install.sh", "uninstall.sh"):
     text = texts[name]
-    require('case "$STATE_FORMAT" in 1|2) ;;' in text, f"{name} does not accept exactly FORMAT 1 and 2")
-    require('[ "$expected" = MOUNT_SSH ] && [ "$STATE_FORMAT" = 1 ] && continue' in text
-            and "MOUNT_SSH requires FORMAT=2" in text,
-            f"{name} does not apply FORMAT=1 MOUNT_SSH compatibility")
-    require("in 0|1) ;; *) invalid_state" in text and "invalid MOUNT_SSH flag" in text,
-            f"{name} does not enforce the MOUNT_SSH flag")
+    require('case "$STATE_FORMAT" in 1|2|3) ;;' in text, f"{name} does not accept exactly FORMAT 1, 2, and 3")
+    require(BASH_ABSENT + ") return 0 ;;" in text and "is not part of FORMAT=$STATE_FORMAT" in text,
+            f"{name} does not apply older-format field compatibility")
+    for flag in ("MOUNT_SSH", "FORWARD_SSH_AGENT"):
+        require(f"invalid {flag} flag" in text, f"{name} does not enforce the {flag} flag")
+    require("valid_memory_limit() { [[ \"$1\" =~ ^(auto|0|[1-9][0-9]{0,8}[mg])$ ]]; }" in text,
+            f"{name} does not enforce MEMORY_LIMIT")
+    require("invalid CPU_LIMIT" in text, f"{name} does not enforce CPU_LIMIT")
 for name in ("install.ps1", "uninstall.ps1"):
     text = texts[name]
-    require("$State.FORMAT -cnotin @('1', '2')" in text, f"{name} does not accept exactly FORMAT 1 and 2")
-    require("$state.FORMAT -ceq '1'" in text and "requires FORMAT=2" in text
-            and "$state.Add('MOUNT_SSH', '0')" in text,
-            f"{name} does not apply FORMAT=1 MOUNT_SSH compatibility")
-    require("$State.MOUNT_SSH -cnotin @('0', '1')" in text, f"{name} does not enforce the MOUNT_SSH flag")
+    require("$State.FORMAT -cnotin @('1', '2', '3')" in text, f"{name} does not accept exactly FORMAT 1, 2, and 3")
+    require("$StateAbsentFields" in text and "is not part of FORMAT=" in text,
+            f"{name} does not apply older-format field compatibility")
+    for flag in ("MOUNT_SSH", "FORWARD_SSH_AGENT"):
+        require(f"$State.{flag} -cnotin @('0', '1')" in text, f"{name} does not enforce the {flag} flag")
+    require("'^(auto|0|[1-9][0-9]{0,8}[mg])$'" in text, f"{name} does not enforce MEMORY_LIMIT")
+    require("'^(auto|0|[1-9][0-9]{0,3}(\\.[0-9]{1,2})?|0\\.[0-9]{1,2})$'" in text,
+            f"{name} does not enforce CPU_LIMIT")
 
 print(f"ok - Install identity adapters match the authoritative FORMAT={FORMAT} schema")

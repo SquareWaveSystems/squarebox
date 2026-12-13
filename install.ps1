@@ -7,6 +7,8 @@ param(
     [switch]$Build,
     [switch]$Adopt,
     [switch]$MountSsh,
+    [string]$MemoryLimit,
+    [string]$CpuLimit,
     [string]$InstallDir,
     [string]$WorkspaceDir,
     [ValidateSet('docker', 'podman')][string]$Runtime,
@@ -157,8 +159,18 @@ $StateFields = @(
     'HOME_VOLUME', 'CONTAINER_NAME', 'IMAGE_ALIAS', 'IMAGE_REPOSITORY', 'IMAGE_REF',
     'IMAGE_ID', 'IMAGE_DIGEST', 'SOURCE_REF', 'SOURCE_COMMIT', 'RELEASE_TAG',
     'REQUESTED_TAG', 'PUID', 'PGID', 'BUILD', 'EDGE', 'SHELL_INIT', 'SHELL_RC',
-    'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH'
+    'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH', 'FORWARD_SSH_AGENT', 'MEMORY_LIMIT',
+    'CPU_LIMIT'
 )
+# Fields a readable older FORMAT predates; each must be absent and reads at its default.
+$StateAbsentFields = @{
+    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
+    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
+    '3' = [ordered]@{}
+}
+# auto derives a limit from the runtime's resources; 0 removes the limit.
+$MemoryLimitPattern = '^(auto|0|[1-9][0-9]{0,8}[mg])$'
+$CpuLimitPattern = '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$'
 function Test-ReleaseTag([string]$Value) {
     return $Value.Length -le 128 -and $Value -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
 }
@@ -177,12 +189,71 @@ function Test-SamePath([string]$Left, [string]$Right) {
     $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     return [string]::Equals([IO.Path]::GetFullPath($Left), [IO.Path]::GetFullPath($Right), $comparison)
 }
+# Resolve links in the longest existing prefix; the runtime bind-mounts the
+# resolved directory, so overlap checks must compare resolved paths.
+function Resolve-HostPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($full)
+    $parts = @($full.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
+    $current = $root
+    $hops = 0
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        $next = [IO.Path]::Combine($current, $parts[$i])
+        $item = Get-Item -LiteralPath $next -Force -ErrorAction SilentlyContinue
+        if ($null -eq $item) {
+            $rest = @($parts | Select-Object -Skip $i)
+            return [IO.Path]::GetFullPath([IO.Path]::Combine([string[]](@($current) + $rest)))
+        }
+        if ($item.LinkTarget) {
+            if (++$hops -gt 40) { return $full }
+            $target = $item.ResolveLinkTarget($true)
+            if ($null -ne $target) { $next = $target.FullName }
+        }
+        $current = $next
+    }
+    return [IO.Path]::GetFullPath($current)
+}
+# True when $Child is $Parent or lies beneath it.
+function Test-PathWithin([string]$Child, [string]$Parent) {
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $separators = [char[]]@('\', '/')
+    $c = $Child.TrimEnd($separators); $p = $Parent.TrimEnd($separators)
+    if (-not $p) { return $true }
+    if ([string]::Equals($c, $p, $comparison)) { return $true }
+    return $c.StartsWith($p + [IO.Path]::DirectorySeparatorChar, $comparison) -or $c.StartsWith($p + '/', $comparison)
+}
+# Returns why a Workspace would let Box processes change host-executed files,
+# or $null when it is safe. The Workspace is read-write to every Box process.
+function Get-UnsafeWorkspaceReason([string]$Path) {
+    $workspace = Resolve-HostPath $Path
+    $install = Resolve-HostPath $InstallDir
+    $userHomeResolved = Resolve-HostPath $UserHome
+    $profileDir = Resolve-HostPath (Split-Path -Parent $PROFILE.CurrentUserAllHosts)
+    if (Test-SamePath $workspace ([IO.Path]::GetPathRoot($workspace))) { return 'it is a filesystem root' }
+    if (Test-PathWithin $install $workspace) { return "it contains the install directory $InstallDir" }
+    if (Test-PathWithin $userHomeResolved $workspace) { return 'it contains your home directory' }
+    if (Test-PathWithin $profileDir $workspace) { return 'it contains your PowerShell profile' }
+    if ((Test-PathWithin $workspace $install) -and -not (Test-PathWithin $workspace ([IO.Path]::Combine($install, 'workspace')))) {
+        return "only the workspace subdirectory of $InstallDir may be used"
+    }
+    if (Test-PathWithin $workspace $userHomeResolved) {
+        $first = $workspace.Substring($userHomeResolved.TrimEnd([char[]]@('\', '/')).Length).TrimStart([char[]]@('\', '/')).Split([char[]]@('\', '/'))[0]
+        if ($first.StartsWith('.')) { return "it is inside the hidden configuration directory $first in your home" }
+        if ($IsWindows -and [string]::Equals($first, 'AppData', [StringComparison]::OrdinalIgnoreCase)) { return 'it is inside AppData' }
+    }
+    if (-not $IsWindows) {
+        foreach ($system in @('/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/private/etc', '/proc', '/run', '/sbin', '/sys', '/usr', '/var/lib', '/var/run', '/var/spool')) {
+            if (Test-PathWithin $workspace $system) { return "it is inside the system directory $system" }
+        }
+    }
+    return $null
+}
 function Test-StateId([string]$Value) {
     $parsed = 0L
     return $Value -cmatch '^[0-9]{1,10}$' -and [long]::TryParse($Value, [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 2147483647
 }
 function Assert-InstallState([hashtable]$State, [string]$Path, [string]$ExpectedInstallDir) {
-    if ($State.FORMAT -cnotin @('1', '2') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
+    if ($State.FORMAT -cnotin @('1', '2', '3') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
     if ($State.RUNTIME -cnotin @('docker', 'podman')) { Abort "Invalid Install identity: $Path (invalid RUNTIME)" }
     foreach ($name in @('INSTALL_DIR', 'WORKSPACE_DIR', 'GIT_CONFIG_DIR', 'SHELL_INIT', 'SHELL_RC')) {
         if (-not (Test-StatePath $State[$name])) { Abort "Invalid Install identity: $Path (invalid $name path)" }
@@ -222,6 +293,9 @@ function Assert-InstallState([hashtable]$State, [string]$Path, [string]$Expected
         Abort "Invalid Install identity: $Path (BUILD, EDGE, and HOME_VOLUME_ADOPTED must be 0 or 1)"
     }
     if ($State.MOUNT_SSH -cnotin @('0', '1')) { Abort "Invalid Install identity: $Path (MOUNT_SSH must be 0 or 1)" }
+    if ($State.FORWARD_SSH_AGENT -cnotin @('0', '1')) { Abort "Invalid Install identity: $Path (FORWARD_SSH_AGENT must be 0 or 1)" }
+    if ($State.MEMORY_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,8}[mg])$') { Abort "Invalid Install identity: $Path (invalid MEMORY_LIMIT)" }
+    if ($State.CPU_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$') { Abort "Invalid Install identity: $Path (invalid CPU_LIMIT)" }
     if ($State.ORIGIN -cne $Repo) { Abort "Invalid Install identity: $Path (noncanonical ORIGIN)" }
     if ($State.EDGE -eq '1') {
         if ($State.RELEASE_TAG -or $State.REQUESTED_TAG -or $State.SOURCE_REF -cne 'refs/remotes/origin/main') {
@@ -261,10 +335,12 @@ function Read-InstallState([string]$Path, [string]$ExpectedInstallDir) {
         if ($value -match "[`r`n]") { Abort "Malformed Install identity: $Path" }
         $state.Add($key, $value)
     }
-    if ($state.FORMAT -ceq '1') {
-        # FORMAT=1 predates MOUNT_SSH; its absence there is the default opt-out.
-        if ($state.ContainsKey('MOUNT_SSH')) { Abort "Install identity field 'MOUNT_SSH' requires FORMAT=2: $Path" }
-        $state.Add('MOUNT_SSH', '0')
+    if ($state.FORMAT -is [string] -and $StateAbsentFields.ContainsKey($state.FORMAT)) {
+        $absent = $StateAbsentFields[$state.FORMAT]
+        foreach ($key in $absent.Keys) {
+            if ($state.ContainsKey($key)) { Abort "Install identity field '$key' is not part of FORMAT=$($state.FORMAT): $Path" }
+            $state.Add($key, $absent[$key])
+        }
     }
     foreach ($key in $StateFields) {
         if (-not $state.ContainsKey($key)) { Abort "Missing Install identity field '$key': $Path" }
@@ -335,6 +411,23 @@ if (-not $PSBoundParameters.ContainsKey('MountSsh')) {
         $MountSsh = $env:SQUAREBOX_MOUNT_SSH -ceq '1'
     } elseif ($State) { $MountSsh = $State.MOUNT_SSH -ceq '1' }
 }
+# Native PowerShell never forwards an SSH agent; the field keeps the Install
+# identity aligned with the Bash adapter and is always 0 here.
+$ForwardSshAgent = '0'
+if ($env:SQUAREBOX_FORWARD_SSH_AGENT -and $env:SQUAREBOX_FORWARD_SSH_AGENT -cnotin @('0', '1')) {
+    Abort "SQUAREBOX_FORWARD_SSH_AGENT must be 0 or 1 (got '$($env:SQUAREBOX_FORWARD_SSH_AGENT)')."
+}
+if ($env:SQUAREBOX_FORWARD_SSH_AGENT -ceq '1' -or ($State -and $State.FORWARD_SSH_AGENT -ceq '1')) {
+    Abort 'Native PowerShell does not forward an SSH agent. Use the Git Bash adapter for SSH agent forwarding, or -MountSsh for a read-only .ssh mount.'
+}
+if (-not $MemoryLimit) {
+    $MemoryLimit = if ($env:SQUAREBOX_MEMORY_LIMIT) { $env:SQUAREBOX_MEMORY_LIMIT } elseif ($State) { $State.MEMORY_LIMIT } else { 'auto' }
+}
+if ($MemoryLimit -cnotmatch $MemoryLimitPattern) { Abort "SQUAREBOX_MEMORY_LIMIT must be auto, 0, or a size such as 8g or 4096m (got '$MemoryLimit')." }
+if (-not $CpuLimit) {
+    $CpuLimit = if ($env:SQUAREBOX_CPU_LIMIT) { $env:SQUAREBOX_CPU_LIMIT } elseif ($State) { $State.CPU_LIMIT } else { 'auto' }
+}
+if ($CpuLimit -cnotmatch $CpuLimitPattern) { Abort "SQUAREBOX_CPU_LIMIT must be auto, 0, or a CPU count such as 4 or 2.5 (got '$CpuLimit')." }
 $DefaultPuid = 1000; $DefaultPgid = 1000
 if ($IsLinux) {
     $hostUid = [int](& id -u); $hostGid = [int](& id -g)
@@ -350,6 +443,10 @@ foreach ($path in @($InstallDir, $WorkspaceDir, $GitConfigDir)) {
 if ((Test-SamePath $InstallDir ([IO.Path]::GetPathRoot($InstallDir))) -or (Test-SamePath $InstallDir $UserHome)) { Abort "Unsafe install path '$InstallDir'." }
 if ((Test-SamePath $WorkspaceDir ([IO.Path]::GetPathRoot($WorkspaceDir))) -or (Test-SamePath $WorkspaceDir $InstallDir) -or (Test-SamePath $WorkspaceDir $UserHome)) {
     Abort "Unsafe Workspace path '$WorkspaceDir'."
+}
+$workspaceReason = Get-UnsafeWorkspaceReason $WorkspaceDir
+if ($workspaceReason) {
+    Abort "Unsafe Workspace path '$WorkspaceDir': $workspaceReason. Box processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Choose a dedicated project directory."
 }
 if (-not (Test-SamePath $GitConfigDir ([IO.Path]::Combine($InstallDir, '.squarebox', 'identity', 'git')))) { Abort 'Private Git identity path escaped managed state.' }
 if ($HomeVolume -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' -or $ContainerName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' -or
@@ -795,6 +892,44 @@ $RuntimeOptions = @(
     '--cap-add=SETUID', '--cap-add=SETGID', '--cap-add=KILL', '--pids-limit=4096',
     '-e', "PUID=$Puid", '-e', "PGID=$Pgid"
 )
+# Bound memory and CPU so a runaway build or agent cannot starve the host.
+# auto keeps a quarter of the runtime's memory and one CPU for the host,
+# measured from the runtime so Docker Desktop VMs are sized correctly.
+function Get-RuntimeResource([string]$DockerField, [string]$PodmanField) {
+    $field = if ($Runtime -ceq 'podman') { $PodmanField } else { $DockerField }
+    $value = (& $Runtime info --format "{{$field}}" 2>$null | Select-Object -First 1)
+    if ($LASTEXITCODE -eq 0 -and "$value".Trim() -cmatch '^[0-9]{1,20}$') { return [long]"$value".Trim() }
+    return $null
+}
+function Test-RootlessControllerMissing([string]$Controller) {
+    if (-not $RootlessPodman) { return $false }
+    $controllers = (& $Runtime info --format '{{range .Host.CgroupControllers}}{{.}} {{end}}' 2>$null | Select-Object -First 1)
+    return -not ("$controllers".Split(' ', [StringSplitOptions]::RemoveEmptyEntries) -ccontains $Controller)
+}
+$EffectiveMemoryLimit = ''
+if ($MemoryLimit -ceq 'auto') {
+    $memoryBytes = Get-RuntimeResource '.MemTotal' '.Host.MemTotal'
+    if ($null -eq $memoryBytes -or $memoryBytes -lt 1073741824) {
+        Write-Host 'Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one).'
+    } elseif (Test-RootlessControllerMissing 'memory') {
+        Write-Host 'Note: rootless Podman has no delegated memory controller; the Box has no memory limit.'
+    } else {
+        $EffectiveMemoryLimit = "$([long][Math]::Floor($memoryBytes * 3 / 4 / 1048576))m"
+    }
+} elseif ($MemoryLimit -cne '0') { $EffectiveMemoryLimit = $MemoryLimit }
+$EffectiveCpuLimit = ''
+if ($CpuLimit -ceq 'auto') {
+    $cpuCount = Get-RuntimeResource '.NCPU' '.Host.CPUs'
+    if ($null -eq $cpuCount) {
+        Write-Host 'Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one).'
+    } elseif ($cpuCount -ge 2) {
+        if (Test-RootlessControllerMissing 'cpu') {
+            Write-Host 'Note: rootless Podman has no delegated cpu controller; the Box has no CPU limit.'
+        } else { $EffectiveCpuLimit = "$($cpuCount - 1)" }
+    }
+} elseif ($CpuLimit -cne '0') { $EffectiveCpuLimit = $CpuLimit }
+if ($EffectiveMemoryLimit) { $RuntimeOptions += "--memory=$EffectiveMemoryLimit" }
+if ($EffectiveCpuLimit) { $RuntimeOptions += "--cpus=$EffectiveCpuLimit" }
 $BindSuffix = ''; $ReadOnlyBindSuffix = ':ro'
 if ($Runtime -ceq 'podman') {
     $RuntimeOptions += @('--security-opt', 'label=disable')
@@ -837,7 +972,7 @@ if (@($stateValues | Where-Object { $_ -match "[`r`n]" }).Count -gt 0) { Abort '
 $StateDir = Split-Path $StateFile
 if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
 $stateLines = @(
-    'FORMAT=2', "INSTALL_ID=$InstallId", "RUNTIME=$Runtime", "INSTALL_DIR=$InstallDir",
+    'FORMAT=3', "INSTALL_ID=$InstallId", "RUNTIME=$Runtime", "INSTALL_DIR=$InstallDir",
     "WORKSPACE_DIR=$WorkspaceDir", "GIT_CONFIG_DIR=$GitConfigDir", "HOME_VOLUME=$HomeVolume",
     "CONTAINER_NAME=$ContainerName", "IMAGE_ALIAS=$ImageAlias", "IMAGE_REPOSITORY=$ImageRepository",
     "IMAGE_REF=$ImageRef", "IMAGE_ID=$ImageId", "IMAGE_DIGEST=$ImageDigest",
@@ -845,7 +980,8 @@ $stateLines = @(
     "REQUESTED_TAG=$RequestedTag", "PUID=$Puid", "PGID=$Pgid",
     "BUILD=$([int][bool]$Build)", "EDGE=$([int][bool]$Edge)",
     "SHELL_INIT=$ShellInit", "SHELL_RC=$ProfilePath", "ORIGIN=$Repo",
-    "HOME_VOLUME_ADOPTED=$([int]$HomeVolumeAdopted)", "MOUNT_SSH=$([int][bool]$MountSsh)"
+    "HOME_VOLUME_ADOPTED=$([int]$HomeVolumeAdopted)", "MOUNT_SSH=$([int][bool]$MountSsh)",
+    "FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"
 )
 $StateTemp = Join-Path $StateDir ".install-state.$([guid]::NewGuid().ToString('N'))"
 try {

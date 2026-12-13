@@ -66,6 +66,10 @@ Assert-True (-not ($install -match 'if \(Test-Path \$SshDir\) \{ \$RuntimeVolume
 Assert-True (@([regex]::Matches($install, '/home/dev/\.ssh')).Count -eq 1) 'installer has an ungated .ssh mount path'
 Assert-True ($install.Contains('Rebuild with -MountSsh or SQUAREBOX_MOUNT_SSH=1')) 'installer does not explain how to opt in to the .ssh mount'
 Assert-True ($install.Contains('"MOUNT_SSH=$([int][bool]$MountSsh)"')) 'installer does not persist the MOUNT_SSH choice'
+Assert-True ($install.Contains('Native PowerShell does not forward an SSH agent.')) 'installer accepts an SSH agent forwarding opt-in it cannot honor'
+Assert-True ($install.Contains('"FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"')) 'installer does not persist FORMAT=3 settings'
+Assert-True ($install.Contains('$RuntimeOptions += "--memory=$EffectiveMemoryLimit"') -and $install.Contains('$RuntimeOptions += "--cpus=$EffectiveCpuLimit"')) 'installer does not apply resource limits'
+Assert-True ($install.Contains('$workspaceReason = Get-UnsafeWorkspaceReason $WorkspaceDir')) 'installer does not guard Workspace overlap'
 Assert-True (-not ($install -match ':ro,Z|BindSuffix.*:Z')) 'PowerShell adapter still emits private :Z binds'
 Assert-True ($install.Contains('$HomeVolume -cne $State.HOME_VOLUME')) 'Managed-home identity comparison is not case-sensitive'
 Assert-True ($install.Contains('$owner.Trim() -cne ''__INSTALL_ID__''')) 'generated adapter case-folds Install identity'
@@ -163,6 +167,13 @@ Remove-Item Function:docker, Function:git -ErrorAction SilentlyContinue
 $schema = Get-Content -Raw (Join-Path $Root 'scripts/lib/install-state-schema.json') | ConvertFrom-Json
 $cases = Get-Content -Raw (Join-Path $Root 'tests/fixtures/install-state-cases.json') | ConvertFrom-Json
 $StateFields = @($schema.fields)
+# Read-InstallState consumes the adapter's absent-field table; build it from the schema.
+$StateAbsentFields = @{}
+foreach ($format in $schema.readable_formats.PSObject.Properties) {
+    $absent = [ordered]@{}
+    foreach ($field in $format.Value.absent_fields.PSObject.Properties) { $absent[$field.Name] = [string]$field.Value }
+    $StateAbsentFields[$format.Name] = $absent
+}
 $Repo = 'https://github.com/SquareWaveSystems/squarebox.git'
 $fixtureRoot = Join-Path ([IO.Path]::GetTempPath()) "squarebox-state-$([guid]::NewGuid().ToString('N'))"
 $UserHome = Join-Path $fixtureRoot 'home'
@@ -188,7 +199,7 @@ try {
         }
         foreach ($case in $cases) {
             $values = [ordered]@{
-                FORMAT = '2'; INSTALL_ID = 'test-install-123'; RUNTIME = 'docker'
+                FORMAT = '3'; INSTALL_ID = 'test-install-123'; RUNTIME = 'docker'
                 INSTALL_DIR = $fixtureInstall; WORKSPACE_DIR = (Join-Path $fixtureRoot 'workspace')
                 GIT_CONFIG_DIR = (Join-Path $fixtureInstall '.squarebox/identity/git')
                 HOME_VOLUME = 'squarebox-home'; CONTAINER_NAME = 'squarebox'; IMAGE_ALIAS = 'squarebox'
@@ -200,6 +211,7 @@ try {
                 REQUESTED_TAG = 'latest'; PUID = '1000'; PGID = '1000'; BUILD = '0'; EDGE = '0'
                 SHELL_INIT = $PROFILE.CurrentUserAllHosts; SHELL_RC = $PROFILE.CurrentUserAllHosts
                 ORIGIN = $Repo; HOME_VOLUME_ADOPTED = '0'; MOUNT_SSH = '0'
+                FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'
             }
             foreach ($property in $case.set.PSObject.Properties) {
                 $fixtureValue = [string]$property.Value
@@ -223,6 +235,46 @@ try {
     }
 } finally {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The Workspace is read-write to every Box process, so it must not contain the
+# install directory, home, PowerShell profile, or hidden configuration.
+$guardRoot = Join-Path ([IO.Path]::GetTempPath()) "squarebox-workspace-guard-$([guid]::NewGuid().ToString('N'))"
+try {
+    $tokens = $null; $errors = $null
+    $installAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'install.ps1'), [ref]$tokens, [ref]$errors)
+    foreach ($functionName in @('Resolve-HostPath', 'Test-PathWithin', 'Get-UnsafeWorkspaceReason')) {
+        $definition = $installAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $functionName
+        }, $true)
+        Assert-True ($null -ne $definition) "install.ps1 has no $functionName function"
+        Invoke-Expression $definition.Extent.Text
+    }
+    $UserHome = Join-Path $guardRoot 'home'
+    $InstallDir = Join-Path $UserHome 'squarebox'
+    $profileDirectory = Split-Path -Parent $PROFILE.CurrentUserAllHosts
+    foreach ($directory in @((Join-Path $InstallDir 'workspace'), (Join-Path $UserHome '.config'), (Join-Path $guardRoot 'code'))) {
+        [void](New-Item -ItemType Directory -Force $directory)
+    }
+    $safe = @((Join-Path $guardRoot 'code'), (Join-Path $guardRoot 'code/new/project'), (Join-Path $InstallDir 'workspace'),
+        (Join-Path $UserHome 'projects'))
+    foreach ($path in $safe) {
+        Assert-True ($null -eq (Get-UnsafeWorkspaceReason $path)) "Workspace guard rejected safe path '$path'"
+    }
+    $unsafe = @($guardRoot, $UserHome, $InstallDir, (Join-Path $InstallDir 'dotfiles'), (Join-Path $UserHome '.config'),
+        (Join-Path $UserHome '.config/fish'), $profileDirectory)
+    if (-not $IsWindows) {
+        $unsafe += @('/etc/squarebox', '/var/lib/docker')
+        $link = Join-Path $guardRoot 'home-link'
+        [void](New-Item -ItemType SymbolicLink -Path $link -Target $UserHome)
+        $unsafe += $link
+    }
+    foreach ($path in $unsafe) {
+        Assert-True ($null -ne (Get-UnsafeWorkspaceReason $path)) "Workspace guard accepted unsafe path '$path'"
+    }
+} finally {
+    Remove-Item -LiteralPath $guardRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # Execute both migration directions with native Windows paths, isolated profile
@@ -268,8 +320,8 @@ $migrationValues = [ordered]@{
     RELEASE_TAG='v1.2.3'; REQUESTED_TAG='latest'; PUID='1000'; PGID='1000'; BUILD='0'; EDGE='0'
     SHELL_INIT=$gitBashInit; SHELL_RC=$gitBashRc; ORIGIN='https://github.com/SquareWaveSystems/squarebox.git'; HOME_VOLUME_ADOPTED='0'
 }
-# Start from a pre-MOUNT_SSH FORMAT=1 record; migration publishes FORMAT=2.
-[IO.File]::WriteAllLines($migrationState, @($StateFields | Where-Object { $_ -cne 'MOUNT_SSH' } | ForEach-Object { "$_=$($migrationValues[$_])" }), [Text.UTF8Encoding]::new($false))
+# Start from a FORMAT=1 record without the later fields; migration publishes FORMAT=3.
+[IO.File]::WriteAllLines($migrationState, @($StateFields | Where-Object { -not $StateAbsentFields['1'].Contains($_) } | ForEach-Object { "$_=$($migrationValues[$_])" }), [Text.UTF8Encoding]::new($false))
 $oldPath = $env:PATH
 try {
     $env:PATH = "$mockBin$([IO.Path]::PathSeparator)$oldPath"
@@ -279,7 +331,8 @@ try {
     $powerState = @{}; Get-Content $migrationState | ForEach-Object { $key, $value = $_ -split '=', 2; $powerState[$key] = $value }
     Assert-True ($powerState.SHELL_INIT -ceq $profileAll) 'PowerShell migration published the wrong profile identity'
     Assert-True ($powerState.INSTALL_DIR -ceq [IO.Path]::GetFullPath($migrationInstall)) 'PowerShell migration did not normalize INSTALL_DIR'
-    Assert-True ($powerState.FORMAT -ceq '2' -and $powerState.MOUNT_SSH -ceq '0') 'FORMAT=1 migration did not publish the default-off FORMAT=2 record'
+    Assert-True ($powerState.FORMAT -ceq '3' -and $powerState.MOUNT_SSH -ceq '0' -and $powerState.FORWARD_SSH_AGENT -ceq '0' -and
+        $powerState.MEMORY_LIMIT -ceq 'auto' -and $powerState.CPU_LIMIT -ceq 'auto') 'FORMAT=1 migration did not publish the default FORMAT=3 record'
     Assert-True ((Get-Content $profileAll) -ccontains '# squarebox-install-id=test-install-123') 'PowerShell profile ownership was not installed'
     Assert-True (-not (Test-Path $gitBashInit)) 'source Git Bash adapter survived migration'
 

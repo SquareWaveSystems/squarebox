@@ -58,7 +58,7 @@ Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `SQUAREBOX_DIR` | `~/squarebox` | Install location (repo + workspace). Point at durable storage on hosts where `$HOME` is volatile — e.g. Unraid `/mnt/user/appdata/squarebox`. |
-| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host path mounted as `/workspace`. |
+| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host path mounted as `/workspace`. Must be a dedicated project directory: the installer refuses one that contains your home or the install directory, or sits in a hidden home directory or system directory. See [Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents). |
 | `SQUAREBOX_TAG` | latest published stable | Published Release to install (for example `v1.2.1`). Tags use `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is not published. |
 | `SQUAREBOX_IMAGE` | value from `release.json` | Optional image-repository override for development/testing. |
 | `SQUAREBOX_BUILD` | `0` | `1` is equivalent to `--build`. |
@@ -66,7 +66,10 @@ Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
 | `SQUAREBOX_RUNTIME` | auto | Force `docker` or `podman`. |
 | `SQUAREBOX_HOME_VOLUME` | `squarebox-home` | Name of the named volume backing `/home/dev`. |
 | `SQUAREBOX_EDGE` | `0` | `1` is equivalent to `--edge`. |
+| `SQUAREBOX_FORWARD_SSH_AGENT` | `0` | `1` forwards your running SSH agent (Bash/POSIX and Git Bash only), with read-only `~/.ssh/config` and `known_hosts`. Every Box process, including AI agents, can then sign with your loaded keys; prefer keys added with `ssh-add -c`. Recorded for rebuilds; set `0` to turn it back off. |
 | `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts your host `~/.ssh` directory, **private keys included**, read-only into the Box when no SSH agent is forwarded. Recorded for rebuilds; set `0` to turn it back off. See [SSH access](../SECURITY.md#ssh-access). |
+| `SQUAREBOX_MEMORY_LIMIT` | `auto` | Box memory limit, such as `8g` or `4096m`. `auto` uses three quarters of the runtime's memory; `0` removes the limit. Recorded for rebuilds (PowerShell: `-MemoryLimit`). |
+| `SQUAREBOX_CPU_LIMIT` | `auto` | Box CPU limit, such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. Recorded for rebuilds (PowerShell: `-CpuLimit`). |
 
 **Non-interactive provisioning** — set any of these to a comma-separated list to
 pre-select a toolset and install it without prompts (handy for servers and
@@ -124,8 +127,9 @@ Once installed, you can re-run or pass flags from the local copy:
 > cross-adapter state consumption is rejected.
 > Native PowerShell does not forward `SSH_AUTH_SOCK` and mounts
 > `%USERPROFILE%\.ssh` read-only only when you opt in with `-MountSsh` or
-> `SQUAREBOX_MOUNT_SSH=1`. The separate Git Bash adapter supports SSH
-> agent-socket forwarding with its Bash lifecycle.
+> `SQUAREBOX_MOUNT_SSH=1`. The separate Git Bash adapter supports opt-in SSH
+> agent-socket forwarding (`SQUAREBOX_FORWARD_SSH_AGENT=1`) with its Bash
+> lifecycle.
 > Use `./scripts/migrate-windows-adapter.ps1 -Target PowerShell` or
 > `-Target GitBash` from PowerShell 7 for an explicit cross-adapter migration.
 > Normal installers and uninstallers continue to reject foreign adapter state.
@@ -356,7 +360,7 @@ Manually installed apt packages are still lost, since the image is rebuilt.
 | Workspace code on the host | Selected tmux/Zsh/Fish packages are reconciled into the new Box |
 | Managed home: history, auth, assistant data, mise toolchains | Manually installed, unselected APT packages are lost |
 | Selection state in `/workspace/.squarebox` | Image-tier binaries are replaced by the Candidate digest |
-| Host SSH access (agent forwarding, or the recorded `SQUAREBOX_MOUNT_SSH` opt-in) | Image-managed dotfiles are safely refreshed |
+| Host SSH access (the recorded `SQUAREBOX_FORWARD_SSH_AGENT` or `SQUAREBOX_MOUNT_SSH` opt-in) | Image-managed dotfiles are safely refreshed |
 
 Use `sqrbx-uninstall --purge` to wipe recorded state. Do not remove a volume by
 name alone; lifecycle commands verify the Install identity and ownership

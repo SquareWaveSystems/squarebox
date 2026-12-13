@@ -182,7 +182,10 @@ Security
 --------
 
 The Box is a development environment with access to your mounted files and
-credentials. SSH-directory mounts require explicit opt-in.
+credentials. SSH agent forwarding and SSH-directory mounts require explicit
+opt-in, and the Box has memory and CPU limits. If you run AI agents unattended
+(Pi, or the `*-yolo` aliases), read
+[Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) first.
 See [SECURITY.md](SECURITY.md) for SSH access, the trust model, artifact
 verification, and vulnerability reporting.
 

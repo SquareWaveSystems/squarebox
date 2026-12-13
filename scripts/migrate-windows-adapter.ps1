@@ -17,8 +17,15 @@ $Fields = @(
     'HOME_VOLUME', 'CONTAINER_NAME', 'IMAGE_ALIAS', 'IMAGE_REPOSITORY', 'IMAGE_REF',
     'IMAGE_ID', 'IMAGE_DIGEST', 'SOURCE_REF', 'SOURCE_COMMIT', 'RELEASE_TAG',
     'REQUESTED_TAG', 'PUID', 'PGID', 'BUILD', 'EDGE', 'SHELL_INIT', 'SHELL_RC',
-    'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH'
+    'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH', 'FORWARD_SSH_AGENT', 'MEMORY_LIMIT',
+    'CPU_LIMIT'
 )
+# Fields a readable older FORMAT predates; converted state is republished as
+# the equivalent current-format record with these defaults.
+$AbsentFields = @{
+    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
+    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
+}
 $UserHome = [IO.Path]::GetFullPath($UserHomePath)
 if (-not $InstallDir) { $InstallDir = Join-Path $UserHome 'squarebox' }
 $InstallDir = [IO.Path]::GetFullPath($InstallDir)
@@ -39,15 +46,24 @@ function Read-State([string]$Path) {
         if ($value -match '[\x00-\x1f\x7f]') { Fail "control character in '$key'" }
         $state[$key] = $value
     }
-    if ($state.FORMAT -ceq '1') {
-        # FORMAT=1 predates MOUNT_SSH. Its absence is the default opt-out, so
-        # the converted state is published as the equivalent FORMAT=2 record.
-        if ($state.Contains('MOUNT_SSH')) { Fail "field 'MOUNT_SSH' requires FORMAT=2" }
-        $state.FORMAT = '2'; $state['MOUNT_SSH'] = '0'
+    if ($state.FORMAT -is [string] -and $AbsentFields.ContainsKey($state.FORMAT)) {
+        $absent = $AbsentFields[$state.FORMAT]
+        foreach ($key in $absent.Keys) {
+            if ($state.Contains($key)) { Fail "field '$key' is not part of FORMAT=$($state.FORMAT)" }
+            $state[$key] = $absent[$key]
+        }
+        $state.FORMAT = '3'
+        # Keep the closed field order when the record is written back.
+        $ordered = [ordered]@{}
+        foreach ($field in $Fields) { if ($state.Contains($field)) { $ordered[$field] = $state[$field] } }
+        $state = $ordered
     }
     foreach ($field in $Fields) { if (-not $state.Contains($field)) { Fail "missing field '$field'" } }
     if ($state.MOUNT_SSH -cnotin @('0', '1')) { Fail 'invalid MOUNT_SSH flag' }
-    if ($state.FORMAT -cne '2' -or $state.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Fail 'invalid FORMAT or INSTALL_ID' }
+    if ($state.FORWARD_SSH_AGENT -cnotin @('0', '1')) { Fail 'invalid FORWARD_SSH_AGENT flag' }
+    if ($state.MEMORY_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,8}[mg])$') { Fail 'invalid MEMORY_LIMIT' }
+    if ($state.CPU_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$') { Fail 'invalid CPU_LIMIT' }
+    if ($state.FORMAT -cne '3' -or $state.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Fail 'invalid FORMAT or INSTALL_ID' }
     if ($state.RUNTIME -cnotin @('docker', 'podman')) { Fail 'invalid runtime' }
     if ($state.ORIGIN -cne 'https://github.com/SquareWaveSystems/squarebox.git') { Fail 'noncanonical origin' }
     foreach ($name in @('HOME_VOLUME', 'CONTAINER_NAME')) {
@@ -215,6 +231,11 @@ try {
         Add-Block $GitBashRc @('# >>> squarebox >>>', '[ -f "$HOME/.squarebox-shell-init" ] && . "$HOME/.squarebox-shell-init"', '# <<< squarebox <<<')
         foreach ($name in @('INSTALL_DIR', 'WORKSPACE_DIR', 'GIT_CONFIG_DIR')) { $State[$name] = Format-Path $State[$name] GitBash }
         $State.SHELL_INIT = $GitBashInit; $State.SHELL_RC = $GitBashRc
+    }
+    if ($Target -ceq 'PowerShell' -and $State.FORWARD_SSH_AGENT -ceq '1') {
+        # Native PowerShell never forwards an SSH agent; record the opt-out it enforces.
+        $State.FORWARD_SSH_AGENT = '0'
+        Write-Output 'Note: native PowerShell does not forward an SSH agent; FORWARD_SSH_AGENT is now 0. Use -MountSsh for a read-only .ssh mount.'
     }
     Write-Atomic $StateFile @($Fields | ForEach-Object { "$_=$($State[$_])" })
 } catch {

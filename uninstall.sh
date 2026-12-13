@@ -65,7 +65,8 @@ GIT_CONFIG_DIR=""; HOME_VOLUME=""; CONTAINER_NAME=""; IMAGE_ALIAS=""; IMAGE_REF=
 IMAGE_REPOSITORY=""; IMAGE_ID=""; IMAGE_DIGEST=""; SOURCE_REF=""; SOURCE_COMMIT=""
 RELEASE_TAG=""; REQUESTED_TAG=""; PUID=""; PGID=""; BUILD=""; EDGE=""
 SHELL_INIT=""; SHELL_RC=""; ORIGIN=""; HOME_VOLUME_ADOPTED=0; MOUNT_SSH=0
-STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH"
+FORWARD_SSH_AGENT=0; MEMORY_LIMIT=auto; CPU_LIMIT=auto
+STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT"
 STATE_SCHEMA_VALID=1
 invalid_state() {
 	echo "Error: invalid Install identity: $STATE_FILE${1:+ ($1)}" >&2
@@ -100,9 +101,19 @@ same_state_path() {
 valid_state_id() {
 	[[ "$1" =~ ^[0-9]{1,10}$ ]] && [ "$((10#$1))" -ge 1 ] && [ "$((10#$1))" -le 2147483647 ]
 }
+# auto derives a limit from the runtime's resources; 0 removes the limit.
+valid_memory_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,8}[mg])$ ]]; }
+valid_cpu_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$ ]]; }
+# Fields a readable older FORMAT predates; each reads at its default.
+state_field_absent_in_format() {
+	case "$1:$2" in
+		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2) return 0 ;;
+		*) return 1 ;;
+	esac
+}
 validate_state_schema() {
 	STATE_SCHEMA_VALID=1
-	case "$STATE_FORMAT" in 1|2) ;; *) invalid_state 'FORMAT must be 1 or 2' ;; esac
+	case "$STATE_FORMAT" in 1|2|3) ;; *) invalid_state 'FORMAT must be 1, 2, or 3' ;; esac
 	[[ "$INSTALL_ID" =~ ^[A-Za-z0-9._-]{8,128}$ ]] || invalid_state 'invalid INSTALL_ID'
 	case "$RUNTIME" in docker|podman) ;; *) invalid_state 'invalid RUNTIME' ;; esac
 	same_state_path "$STATE_INSTALL_DIR" "$INSTALL_DIR" || invalid_state 'INSTALL_DIR path mismatch'
@@ -133,6 +144,9 @@ validate_state_schema() {
 		*) invalid_state 'invalid BUILD, EDGE, or HOME_VOLUME_ADOPTED flag' ;;
 	esac
 	case "$MOUNT_SSH" in 0|1) ;; *) invalid_state 'invalid MOUNT_SSH flag' ;; esac
+	case "$FORWARD_SSH_AGENT" in 0|1) ;; *) invalid_state 'invalid FORWARD_SSH_AGENT flag' ;; esac
+	valid_memory_limit "$MEMORY_LIMIT" || invalid_state 'invalid MEMORY_LIMIT'
+	valid_cpu_limit "$CPU_LIMIT" || invalid_state 'invalid CPU_LIMIT'
 	[ "$ORIGIN" = "$REPO" ] || invalid_state 'noncanonical ORIGIN'
 	if [ "$EDGE" = 1 ]; then
 		[ -z "$RELEASE_TAG" ] && [ -z "$REQUESTED_TAG" ] && [ "$SOURCE_REF" = refs/remotes/origin/main ] \
@@ -165,7 +179,7 @@ load_state() {
 		case "$line" in *$'\r'*) echo "Error: malformed Install identity: $STATE_FILE" >&2; return 1 ;; esac
 		key="${line%%=*}"; value="${line#*=}"; [ "$key" != "$line" ] || return 1
 		case "$key" in
-			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH) ;;
+			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT) ;;
 			*) echo "Error: malformed Install identity: $STATE_FILE (unknown field '$key')" >&2; return 1 ;;
 		esac
 		case "|$seen|" in *"|$key|"*) echo "Error: malformed Install identity: $STATE_FILE (duplicate field '$key')" >&2; return 1 ;; esac
@@ -182,18 +196,23 @@ load_state() {
 			PUID) PUID="$value" ;; PGID) PGID="$value" ;; BUILD) BUILD="$value" ;; EDGE) EDGE="$value" ;;
 			SHELL_INIT) SHELL_INIT="$value" ;; SHELL_RC) SHELL_RC="$value" ;;
 			ORIGIN) ORIGIN="$value" ;; HOME_VOLUME_ADOPTED) HOME_VOLUME_ADOPTED="$value" ;;
-			MOUNT_SSH) MOUNT_SSH="$value" ;;
+			MOUNT_SSH) MOUNT_SSH="$value" ;; FORWARD_SSH_AGENT) FORWARD_SSH_AGENT="$value" ;;
+			MEMORY_LIMIT) MEMORY_LIMIT="$value" ;; CPU_LIMIT) CPU_LIMIT="$value" ;;
 		esac
 	done <"$STATE_FILE"
 	for expected in $STATE_KEYS; do
-		# FORMAT=1 predates MOUNT_SSH; its absence there is the default opt-out.
-		[ "$expected" = MOUNT_SSH ] && [ "$STATE_FORMAT" = 1 ] && continue
+		# An older FORMAT predates some fields: they must be absent and read at
+		# their defaults (MOUNT_SSH/FORWARD_SSH_AGENT off, resource limits auto).
+		if state_field_absent_in_format "$expected" "$STATE_FORMAT"; then
+			case "|$seen|" in *"|$expected|"*) echo "Error: malformed Install identity: $STATE_FILE ($expected is not part of FORMAT=$STATE_FORMAT)" >&2; return 1 ;; esac
+			case "$expected" in
+				MOUNT_SSH) MOUNT_SSH=0 ;; FORWARD_SSH_AGENT) FORWARD_SSH_AGENT=0 ;;
+				MEMORY_LIMIT) MEMORY_LIMIT=auto ;; CPU_LIMIT) CPU_LIMIT=auto ;;
+			esac
+			continue
+		fi
 		case "|$seen|" in *"|$expected|"*) ;; *) echo "Error: malformed Install identity: $STATE_FILE (missing field '$expected')" >&2; return 1 ;; esac
 	done
-	if [ "$STATE_FORMAT" = 1 ]; then
-		case "|$seen|" in *"|MOUNT_SSH|"*) echo "Error: malformed Install identity: $STATE_FILE (MOUNT_SSH requires FORMAT=2)" >&2; return 1 ;; esac
-		MOUNT_SSH=0
-	fi
 	validate_state_schema
 }
 
