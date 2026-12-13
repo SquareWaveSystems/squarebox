@@ -87,4 +87,12 @@ if [ -f ~/.squarebox-use-pwsh ] && [ -z "${SQUAREBOX_IN_PWSH:-}" ] && [ -z "${SQ
 	SQUAREBOX_PWSH_MOTD=1 exec pwsh -l
 fi
 
+# Personal Bash customizations. ~/.bashrc is re-seeded from the image on every
+# start, but ~/.bashrc.local lives in the Managed home and is never touched, so
+# aliases, functions, and exports kept there survive refreshes and Box
+# replacement. Sourced last (after Squarebox's aliases, Selections, and mise)
+# so it can override any default. Bash-only: the zsh/fish/pwsh handoffs above
+# exec before reaching it.
+[ -r ~/.bashrc.local ] && source ~/.bashrc.local
+
 [ -x /usr/local/lib/squarebox/motd.sh ] && /usr/local/lib/squarebox/motd.sh
