@@ -111,6 +111,13 @@ validate_selection_state_dir() {
 # Box-tier packages live in the writable layer and disappear when a Box is
 # replaced, while their Selection lives in the Workspace. Ask setup to
 # reconcile only when Observed state is missing or needs a managed migration.
+# Mirrors setup.sh: Rex is observed only as the held vendor package, so an
+# archive package of the same name (Debian's Perl Rex) is reconciled away.
+rex_observed() {
+	command -v rex >/dev/null 2>&1 \
+		&& [ "$(dpkg-query -W -f='${Status}' rex 2>/dev/null || true)" = "hold ok installed" ]
+}
+
 box_reconcile_needed() {
 	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
 	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
@@ -123,6 +130,9 @@ box_reconcile_needed() {
 		[ -f "$managed_home/.config/tmux/tmux.conf" ] || return 0
 		grep -Eq '^[[:space:]]*set(-option)?[[:space:]]+-g[[:space:]]+mouse[[:space:]]+(on|off)([[:space:]]|$)' \
 			"$managed_home/.config/tmux/tmux.conf" || return 0
+	fi
+	if selection_contains "$state/multiplexer" rex; then
+		rex_observed || return 0
 	fi
 	if selection_contains "$state/shell" zsh; then
 		command -v zsh >/dev/null 2>&1 || return 0
@@ -147,6 +157,39 @@ reconcile_box_as_current_user() {
 			return 1
 		}
 	fi
+}
+
+# Rex is a session server for the Rex Mac/iOS apps (ADR 0012). When it is
+# selected and observed, start the current user's personal server so clients
+# can attach as soon as the Box is up. Without the opt-in marker it listens only
+# on its owner-only Unix socket below the Managed home. The marker adds
+# --tailscale, which Rex must receive at every start (a restarted server reverts
+# to its start flags); the enrolled tsnet identity persists in the Managed home.
+# The marker is tested with -L first so root never follows a Managed-home
+# symlink. A start failure is reported but never blocks the Box.
+rex_server_args() {
+	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
+	local marker="$managed_home/.squarebox-rex-tailscale"
+	REX_SERVER_ARGS=(server start --log-format text)
+	if [ -L "$marker" ]; then
+		echo "squarebox: ignoring Rex Tailscale marker because it is a symlink: $marker" >&2
+	elif [ -f "$marker" ]; then
+		REX_SERVER_ARGS+=(--tailscale)
+	fi
+}
+
+rex_server_wanted() {
+	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
+	selection_contains "$state/multiplexer" rex && rex_observed
+}
+
+start_rex_server() {
+	rex_server_wanted || return 0
+	rex_server_args
+	if ! "$@" rex "${REX_SERVER_ARGS[@]}" >/dev/null 2>&1; then
+		echo "squarebox: Rex server failed to start; run 'rex server start' to see why" >&2
+	fi
+	return 0
 }
 
 # Tests source the pure selection/validation helpers without performing user
@@ -205,6 +248,9 @@ if [ "$(id -u)" = "0" ]; then
 			}
 	fi
 
+	start_rex_server setpriv --reuid "$PUID" --regid "$PGID" --init-groups -- \
+		/usr/bin/env HOME=/home/dev USER=dev
+
 	# Drop to dev. --init-groups picks up dev's supplementary groups; numeric
 	# ids resolve back to the (now-remapped) dev passwd entry.
 	exec setpriv --reuid "$PUID" --regid "$PGID" --init-groups -- "$@"
@@ -214,4 +260,5 @@ fi
 # still refresh managed dotfiles (owned by the running user; no chown needed).
 /usr/local/lib/squarebox/refresh-dotfiles.sh
 reconcile_box_as_current_user
+start_rex_server
 exec "$@"

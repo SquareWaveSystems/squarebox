@@ -169,6 +169,71 @@ fi
 rm -f "$BIN/pwsh" "$STATE/shell"
 rm -rf "$HOME_DIR/.config/powershell"
 
+# Rex is Box-tier (dpkg installs it into /usr/bin), so a replaced Box reconciles it.
+printf 'rex\n' > "$STATE/multiplexer"
+if PATH="$BIN" box_reconcile_needed; then
+	ok "missing Box-tier rex requires reconciliation"
+else
+	not_ok "missing Box-tier rex requires reconciliation"
+fi
+REX_CALLS="$TMP/rex.calls"
+cat > "$BIN/rex" <<REX
+#!/bin/bash
+printf '%s\n' "\$*" >> '$REX_CALLS'
+exit "\${REX_FIXTURE_RC:-0}"
+REX
+chmod +x "$BIN/rex"
+# An unheld `rex` may be the archive's unrelated Perl Rex, so it is not observed.
+printf '#!/bin/bash\nexit 1\n' > "$BIN/dpkg-query"
+chmod +x "$BIN/dpkg-query"
+if PATH="$BIN" box_reconcile_needed; then
+	ok "an unheld rex package requires reconciliation"
+else
+	not_ok "an unheld rex package requires reconciliation"
+fi
+if PATH="$BIN" start_rex_server 2>/dev/null && [ ! -s "$REX_CALLS" ]; then
+	ok "an unheld rex is never started as the Rex server"
+else
+	not_ok "an unheld rex is never started as the Rex server"
+fi
+printf '#!/bin/bash\nprintf "hold ok installed"\n' > "$BIN/dpkg-query"
+if PATH="$BIN" box_reconcile_needed; then
+	not_ok "observed rex needs no reconciliation"
+else
+	ok "observed rex needs no reconciliation"
+fi
+
+# The entrypoint starts the selected server, socket-only unless the Managed-home
+# opt-in marker exists; a symlinked marker is refused and a failure never blocks.
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text' ]" \
+	"selected Rex starts socket-only without the Tailscale marker"
+: > "$REX_CALLS"
+: > "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale' ]" \
+	"the Managed-home marker opts the Rex server into Tailscale"
+: > "$REX_CALLS"
+rm -f "$HOME_DIR/.squarebox-rex-tailscale"
+ln -s "$TMP/elsewhere" "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text' ] && grep -q 'symlink' '$TMP/rex-start.err'" \
+	"a symlinked Rex Tailscale marker is refused"
+rm -f "$HOME_DIR/.squarebox-rex-tailscale"
+: > "$REX_CALLS"
+if REX_FIXTURE_RC=7 PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"; then
+	assert_true "grep -q 'Rex server failed to start' '$TMP/rex-start.err'" \
+		"a Rex start failure is visible but does not block the Box"
+else
+	not_ok "a Rex start failure is visible but does not block the Box"
+fi
+: > "$REX_CALLS"
+printf 'tmux\n' > "$STATE/multiplexer"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ ! -s '$REX_CALLS' ]" \
+	"an unselected Rex is never started"
+rm -f "$BIN/rex" "$BIN/dpkg-query" "$REX_CALLS" "$STATE/multiplexer"
+
 # Exercise the real non-interactive reconcile path with a fixture tmux as the
 # observed package and a fixture tool library (this path performs no network).
 FIXTURE_LIB="$TMP/tool-lib.sh"

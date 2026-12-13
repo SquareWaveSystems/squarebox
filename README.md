@@ -131,6 +131,7 @@ Existing Neovim configuration is preserved. See [editor configuration](docs/usag
 | [tmux](https://github.com/tmux/tmux) | Classic terminal multiplexer |
 | [zellij](https://github.com/zellij-org/zellij) | Friendly terminal workspace |
 | [herdr](https://herdr.dev) | Agent multiplexer — run multiple coding agents from one terminal |
+| [rex](https://www.superlogical.com/rex/) | Rex server for the Rex Mac/iOS apps, optionally reachable over Tailscale ([details](docs/usage.md#rex-server)) |
 
 ### Shells and SDKs
 
