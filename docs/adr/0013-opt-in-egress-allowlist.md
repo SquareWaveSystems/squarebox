@@ -1,6 +1,6 @@
-# ADR 0011: Offer an opt-in egress allowlist enforced outside the Box
+# ADR 0013: Offer an opt-in egress allowlist enforced outside the Box
 
-Status: Proposed
+Status: Proposed (not implemented; no `SQUAREBOX_EGRESS` setting exists yet)
 
 ## Context
 
@@ -69,9 +69,11 @@ The Box must not resolve external names directly; the proxy resolves them.
 Acceptance tests must show that DNS lookups, direct IP connections, and
 non-proxied TCP from inside the Box all fail in `allowlist` mode.
 
-Recording the mode requires a new Install identity format under ADR 0007:
-`FORMAT=3` appends `EGRESS=open|audit|allowlist`. `FORMAT=2` and `FORMAT=1`
-records read as `EGRESS=open`. The verifier and shared fixtures cover every
+Recording the mode requires a new Install identity format under ADR 0007. It
+must follow the format that ADR 0011 introduces (`FORMAT=3`, adding
+`FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, and `CPU_LIMIT`), so this change would be
+`FORMAT=4` and append `EGRESS=open|audit|allowlist`. Records in `FORMAT=3`,
+`2`, and `1` read as `EGRESS=open`. The verifier and shared fixtures cover every
 accepted format in all four adapters.
 
 ## Consequences

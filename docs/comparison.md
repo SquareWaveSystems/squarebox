@@ -15,7 +15,7 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
 
 | Tool | Primary job | Isolation boundary | Outbound network | Credentials the agent can see | Workspace access | Runs on |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Squarebox** | Portable dev environment with curated CLI/TUI tools and assistants | Container, with reduced capabilities and a PID limit | Unrestricted ([opt-in allowlist proposed](adr/0011-opt-in-egress-allowlist.md)) | Everything persisted in the Managed home; SSH agent socket if forwarded | Read-write bind mount | Docker or Podman on Linux, macOS, Windows; Compose; Dev Containers; Codespaces |
+| **Squarebox** | Portable dev environment with curated CLI/TUI tools and assistants | Container, with reduced capabilities and a PID limit | Unrestricted ([opt-in allowlist proposed](adr/0013-opt-in-egress-allowlist.md)) | Everything persisted in the Managed home; SSH agent socket if forwarded | Read-write bind mount | Docker or Podman on Linux, macOS, Windows; Compose; Dev Containers; Codespaces |
 | **Dev Containers** (spec, VS Code) | Reproducible per-project dev environment | Container, configured per project | Unrestricted unless you configure it | Whatever the config and editor forward (Git credentials, SSH agent, env vars) | Read-write bind mount | Any Docker-compatible runtime |
 | **GitHub Codespaces** | Hosted Dev Containers | Container on a dedicated cloud VM | No built-in allowlist | Codespaces secrets, exposed as environment variables; GitHub token | Repo clone on the VM | GitHub-hosted |
 | **Docker Sandboxes** (`sbx`) | Run coding agents unattended | microVM with its own kernel | HTTP/HTTPS allowlist (`sbx policy allow`); raw TCP, UDP, and ICMP blocked | A host-side proxy injects credentials into requests, so the agent doesn't hold the raw values | Read-write mount by default; `--clone` gives a private copy | macOS (Apple silicon), Windows 11, Ubuntu 24.04+ with KVM |
@@ -47,7 +47,7 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
   persistent Managed home and runs on Docker, Podman, Compose, Dev Containers,
   and Codespaces.
 - Unlike Docker Sandboxes and OpenShell, it doesn't yet enforce network egress
-  or keep credentials out of the Box. [ADR 0011](adr/0011-opt-in-egress-allowlist.md)
+  or keep credentials out of the Box. [ADR 0013](adr/0013-opt-in-egress-allowlist.md)
   proposes host-level egress filtering. It deliberately does not include TLS
   interception or credential injection.
 - Unlike `srt`, it doesn't confine individual processes. Everything in the Box
