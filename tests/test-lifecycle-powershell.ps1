@@ -269,7 +269,15 @@ try {
         Assert-True ($null -eq (Get-UnsafeWorkspaceReason $path)) "Workspace guard rejected safe path '$path'"
     }
     $unsafe = @($guardRoot, $UserHome, $InstallDir, (Join-Path $InstallDir 'dotfiles'), (Join-Path $UserHome '.config'),
-        (Join-Path $UserHome '.config/fish'), $profileDirectory)
+        (Join-Path $UserHome '.config/fish'), $profileDirectory, (Join-Path $profileDirectory 'Modules'),
+        (Join-Path $profileDirectory 'Scripts'))
+    if ($IsWindows) {
+        $unsafe += @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:ProgramFiles 'tool'),
+            (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\StartUp'), $env:ProgramFiles.ToUpperInvariant())
+    }
+    if ($IsMacOS) {
+        $unsafe += @($UserHome.ToUpperInvariant(), (Join-Path $UserHome '.CONFIG'), '/USR/local/bin')
+    }
     if (-not $IsWindows) {
         $unsafe += @('/etc/squarebox', '/var/lib/docker')
         $link = Join-Path $guardRoot 'home-link'

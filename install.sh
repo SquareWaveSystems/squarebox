@@ -61,6 +61,9 @@ done
 
 WINDOWS_BASH=0
 [ -n "${MSYSTEM:-}" ] && WINDOWS_BASH=1
+# Windows and default macOS volumes ignore case, so path comparisons must too.
+FOLD_PATH_CASE=$WINDOWS_BASH
+[ "$(uname -s 2>/dev/null || true)" = Darwin ] && FOLD_PATH_CASE=1
 if [ "$WINDOWS_BASH" = 1 ] && [ -n "${USERPROFILE:-}" ]; then
 	USER_HOME="$(cygpath -m "$USERPROFILE" 2>/dev/null || true)"
 	if [ -z "$USER_HOME" ]; then
@@ -152,17 +155,40 @@ canonical_host_path() {
 # True when $1 is $2 or lies beneath it.
 path_within() {
 	local child="$1" parent="$2"
-	if [ "$WINDOWS_BASH" = 1 ]; then
+	if [ "$FOLD_PATH_CASE" = 1 ]; then
 		child="$(printf '%s' "$child" | tr '[:upper:]' '[:lower:]')"; parent="$(printf '%s' "$parent" | tr '[:upper:]' '[:lower:]')"
 	fi
 	[ "$parent" = / ] && return 0
 	parent="${parent%/}"
 	[ "$child" = "$parent" ] || [ "${child#"$parent"/}" != "$child" ]
 }
+# Prints the value of a Windows environment variable, matching its name
+# without regard to case (MSYS uppercases some names but not others).
+windows_env() {
+	env | awk -F= -v name="$1" 'toupper($1) == toupper(name) { print substr($0, length($1) + 2); exit }'
+}
+# Prints, one per line, resolved Windows directories whose contents the host
+# executes: the PowerShell profile directories, AppData, and system directories.
+windows_executed_dirs() {
+	local name value base
+	for base in "$USER_HOME" "$(windows_env OneDrive)" "$(windows_env OneDriveCommercial)" "$(windows_env OneDriveConsumer)"; do
+		[ -n "$base" ] || continue
+		base="$(cygpath -m "$base" 2>/dev/null || printf '%s' "${base//\\//}")"
+		canonical_host_path "$base/Documents/PowerShell"; echo
+		canonical_host_path "$base/Documents/WindowsPowerShell"; echo
+	done
+	canonical_host_path "$USER_HOME/AppData"; echo
+	for name in APPDATA LOCALAPPDATA SYSTEMROOT PROGRAMFILES 'ProgramFiles(x86)' ProgramW6432 PROGRAMDATA; do
+		value="$(windows_env "$name")"
+		[ -n "$value" ] || continue
+		value="$(cygpath -m "$value" 2>/dev/null || printf '%s' "${value//\\//}")"
+		canonical_host_path "$value"; echo
+	done
+}
 # Prints why a Workspace would let Box processes change host-executed files,
 # or nothing when it is safe. The Workspace is read-write to every Box process.
 unsafe_workspace_reason() {
-	local workspace install home user_home rel first system in_home
+	local workspace install home user_home rel first system in_home executed
 	workspace="$(canonical_host_path "$1")"
 	install="$(canonical_host_path "$INSTALL_DIR")"
 	home="$(canonical_host_path "$HOME")"; user_home="$(canonical_host_path "$USER_HOME")"
@@ -174,6 +200,14 @@ unsafe_workspace_reason() {
 		# install lives, including under a hidden or system directory.
 		path_within "$workspace" "$install/workspace" && return
 		echo "only the workspace subdirectory of $INSTALL_DIR may be used"; return
+	fi
+	if [ "$WINDOWS_BASH" = 1 ]; then
+		while IFS= read -r executed; do
+			[ -n "$executed" ] || continue
+			if path_within "$workspace" "$executed" || path_within "$executed" "$workspace"; then
+				echo "it overlaps $executed, whose contents Windows or PowerShell runs"; return
+			fi
+		done < <(windows_executed_dirs)
 	fi
 	in_home=0
 	for home in "$home" "$user_home"; do

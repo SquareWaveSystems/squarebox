@@ -216,7 +216,8 @@ function Resolve-HostPath([string]$Path) {
 }
 # True when $Child is $Parent or lies beneath it.
 function Test-PathWithin([string]$Child, [string]$Parent) {
-    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    # Windows and default macOS volumes ignore case, so the comparison must too.
+    $comparison = if ($IsWindows -or $IsMacOS) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $separators = [char[]]@('\', '/')
     $c = $Child.TrimEnd($separators); $p = $Parent.TrimEnd($separators)
     if (-not $p) { return $true }
@@ -233,12 +234,23 @@ function Get-UnsafeWorkspaceReason([string]$Path) {
     if (Test-SamePath $workspace ([IO.Path]::GetPathRoot($workspace))) { return 'it is a filesystem root' }
     if (Test-PathWithin $install $workspace) { return "it contains the install directory $InstallDir" }
     if (Test-PathWithin $userHomeResolved $workspace) { return 'it contains your home directory' }
-    if (Test-PathWithin $profileDir $workspace) { return 'it contains your PowerShell profile' }
+    if ((Test-PathWithin $profileDir $workspace) -or (Test-PathWithin $workspace $profileDir)) { return 'it overlaps your PowerShell profile directory' }
     if (Test-PathWithin $workspace $install) {
         # The install directory's own workspace subdirectory is safe wherever
         # the install lives, including under a hidden or system directory.
         if (Test-PathWithin $workspace ([IO.Path]::Combine($install, 'workspace'))) { return $null }
         return "only the workspace subdirectory of $InstallDir may be used"
+    }
+    if ($IsWindows) {
+        # Windows runs programs, services and Startup items from these.
+        $folders = @([Environment+SpecialFolder]::Windows, [Environment+SpecialFolder]::ProgramFiles,
+            [Environment+SpecialFolder]::ProgramFilesX86, [Environment+SpecialFolder]::CommonApplicationData)
+        foreach ($folder in $folders) {
+            $system = [Environment]::GetFolderPath($folder)
+            if (-not $system) { continue }
+            $system = Resolve-HostPath $system
+            if ((Test-PathWithin $workspace $system) -or (Test-PathWithin $system $workspace)) { return "it overlaps the system directory $system" }
+        }
     }
     # A root home (HOME=/) must not exempt the whole filesystem.
     $inHome = (Test-PathWithin $workspace $userHomeResolved) -and -not (Test-SamePath $userHomeResolved ([IO.Path]::GetPathRoot($userHomeResolved)))

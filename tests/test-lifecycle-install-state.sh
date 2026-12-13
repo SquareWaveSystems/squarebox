@@ -655,6 +655,32 @@ guard_reason "$service_home" "$service_home/.ssh" | grep -q 'hidden configuratio
 guard_reason "$service_home" /var/lib/docker | grep -q 'system directory /var/lib'
 # A root home does not exempt system directories.
 guard_reason / /etc/squarebox | grep -q 'system directory /etc'
+# Default macOS volumes ignore case, so a differently cased path is the same path.
+MOCK_UNAME_S=Darwin guard_reason "$service_home" /VAR/LIB/SQUAREBOX-GUARD-TEST-HOME | grep -q 'contains the install directory'
+MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/.SSH" | grep -q 'hidden configuration directory'
+MOCK_UNAME_S=Darwin guard_reason "$service_home" /USR/local/bin | grep -q 'system directory /usr'
+test -z "$(MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/Projects")"
+# Git Bash refuses Windows directories whose contents the host runs, in
+# either direction of overlap, and accepts ordinary user directories.
+win_root="$TMP/guard-windows"; win_home="$win_root/Users/me"
+mkdir -p "$win_home/Documents/PowerShell/Modules" "$win_home/AppData/Roaming" "$win_root/Windows" \
+  "$win_root/Program Files" "$win_root/ProgramData" "$win_root/OneDrive/Documents" "$win_home/code"
+windows_guard_reason() {
+  MSYSTEM=MINGW64 USERPROFILE="$win_home" HOME="$win_home" SQUAREBOX_DIR="$win_home/squarebox" \
+    SYSTEMROOT="$win_root/Windows" PROGRAMFILES="$win_root/Program Files" ProgramData="$win_root/ProgramData" \
+    OneDrive="$win_root/OneDrive" SQUAREBOX_LIFECYCLE_FUNCTIONS_ONLY=1 \
+    bash -c 'workspace=$1; set --; source "$0"; unsafe_workspace_reason "$workspace"' "$ROOT/install.sh" "$1"
+}
+for path in "$win_home/Documents" "$win_home/Documents/PowerShell/Modules" "$win_home/AppData/Roaming" \
+  "$win_root/Windows/System32" "$win_root/Program Files/tool" "$win_root/ProgramData/Microsoft" \
+  "$win_root/OneDrive/Documents" "$win_root/OneDrive/Documents/WindowsPowerShell/Scripts" "$win_root/program files"; do
+  windows_guard_reason "$path" | grep -q 'whose contents Windows or PowerShell runs' \
+    || { echo "Git Bash Workspace guard accepted $path" >&2; exit 1; }
+done
+for path in "$win_home/code" "$win_home/Documents/code" "$win_home/squarebox/workspace" "$win_root/OneDrive/Pictures"; do
+  reason="$(windows_guard_reason "$path")"
+  test -z "$reason" || { echo "Git Bash Workspace guard rejected $path: $reason" >&2; exit 1; }
+done
 # A recorded Workspace that later becomes unsafe blocks the rebuild.
 rm -rf "$HOME/projects/new-app"; ln -s "$HOME" "$HOME/projects/new-app"
 set +e

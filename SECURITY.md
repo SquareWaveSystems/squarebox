@@ -352,10 +352,16 @@ directly (`SQUAREBOX_WORKSPACE` or `-WorkspaceDir`), after resolving symlinks:
   subdirectory, which would expose `install.sh` and the managed state that
   `sqrbx-rebuild` runs on the host;
 - a path inside a hidden directory of your home (such as `~/.config` or
-  `~/.ssh`), or, on Windows, inside `AppData` or containing your PowerShell
-  profile;
+  `~/.ssh`);
+- on Windows, a path inside `AppData`, or one that contains or lies inside
+  your PowerShell profile directory (`Documents\PowerShell`, including its
+  `Modules` and `Scripts`, or `Documents\WindowsPowerShell` from Git Bash);
 - on Linux and macOS, a path inside a system directory such as `/etc`, `/usr`,
-  or `/var/lib`.
+  or `/var/lib`; on Windows, a path that contains or lies inside the Windows,
+  Program Files, or ProgramData directory.
+
+On Windows and macOS the comparison ignores case, matching their default file
+systems.
 
 A recorded Workspace that later becomes unsafe (for example, replaced by a
 symlink) blocks the next rebuild. Use a dedicated project directory.

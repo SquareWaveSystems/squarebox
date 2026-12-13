@@ -47,9 +47,11 @@
   cannot apply.
 - `install.ps1` requires PowerShell 7.2 or newer.
 - **Security:** both installers refuse a Workspace that contains your home or
-  the install directory, sits in a hidden home or system directory, or (on
-  Windows) holds your PowerShell profile, after resolving symlinks. These
-  would let Box processes change files the host executes.
+  the install directory, sits in a hidden home or system directory (including
+  Windows, Program Files and ProgramData), or (on Windows) overlaps AppData or
+  your PowerShell profile directory, after resolving symlinks and ignoring case
+  on Windows and macOS. These would let Box processes change files the host
+  executes.
 - SECURITY.md documents running unattended AI agents: host-side Git hooks in
   the Workspace, scoped credentials, and server deployment.
 - **Security:** the image build verifies the GitHub CLI and Eza APT signing
