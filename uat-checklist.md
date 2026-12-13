@@ -39,6 +39,7 @@ optional follow-up run.
 - [ ] Custom install path, Workspace, and Managed-home volume survive rebuild and purge correctly
 - [ ] Purge refuses an unrelated directory/container/image/volume with a colliding name
 - [ ] Docker daemon unavailable during uninstall produces a clear nonzero partial-cleanup result
+- [ ] Rex: select `rex`, answer yes to Tailscale, complete the sign-in from `rex server status`, attach from the Rex Mac app over the tailnet, rebuild, and confirm it reattaches without signing in again; delete `~/.squarebox-rex-tailscale`, restart the Box, and confirm the device is unreachable
 
 ## Candidate promotion
 

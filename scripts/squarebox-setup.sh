@@ -32,9 +32,9 @@ usage() {
 	  git            Git identity (name, email)
 	  github         GitHub CLI authentication
 	  ai             AI coding assistants (claude, copilot, gemini, codex, opencode, pi, omp)
-	  editors        Text editors (micro, edit, fresh, helix/hx, nvim)
+	  editors        Text editors (micro, edit, fresh, helix/hx, nvim, ttt)
 	  tuis           TUI tools (lazygit, gh-dash, yazi, elio)
-	  multiplexers   Terminal multiplexers (tmux, zellij, herdr)
+	  multiplexers   Terminal multiplexers (tmux, zellij, herdr, rex)
 	  sdks           SDKs (node, python, go, dotnet, rust)
 	  shell          Default shell (bash, zsh/fish/pwsh — experimental)
 

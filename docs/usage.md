@@ -79,9 +79,9 @@ scripted installs). Values use the same keys as `sqrbx-setup`:
 |----------|---------|
 | `SQUAREBOX_AI` | AI assistants (`claude,copilot,gemini,codex,opencode,pi,omp`) |
 | `SQUAREBOX_SDKS` | language SDKs (`node,python,go,dotnet,rust`) |
-| `SQUAREBOX_EDITORS` | editors (`micro,edit,fresh,helix,nvim`; Helix launches as `hx`) |
+| `SQUAREBOX_EDITORS` | editors (`micro,edit,fresh,helix,nvim,ttt`; Helix launches as `hx`) |
 | `SQUAREBOX_TUIS` | TUI tools (`lazygit,gh-dash,yazi,elio`) |
-| `SQUAREBOX_MULTIPLEXERS` | multiplexers (`tmux,zellij,herdr`) |
+| `SQUAREBOX_MULTIPLEXERS` | multiplexers (`tmux,zellij,herdr,rex`) |
 | `SQUAREBOX_GIT_NAME` / `SQUAREBOX_GIT_EMAIL` | git identity (when no host gitconfig) |
 
 Example:
@@ -166,6 +166,13 @@ also runs on ARM NAS/VPS hosts.
 
 By default, squarebox uses Bash. During first-run setup you can opt in to
 **Zsh**, **Fish**, or **PowerShell** instead.
+
+Personal Bash customizations belong in `~/.bashrc.local`. `~/.bashrc` is
+image-managed and re-seeded on every start, so edits to it are lost; the
+`.local` file lives in the Managed home, is never refreshed, and is sourced
+last, so its aliases, functions, and exports override Squarebox's defaults.
+It applies to Bash only; Zsh, Fish, and PowerShell users customize their own
+shell's files.
 
 **Zsh** installs:
 
@@ -269,6 +276,35 @@ The `*-yolo` aliases are generated only for selected AI tools that are
 installed. They disable that tool's normal approval prompts; `codex-yolo` also
 disables Codex's sandbox. Use them only in a workspace whose contents and
 commands you trust.
+
+## Rex server
+
+Choose `rex` under multiplexers to run a [Rex](https://www.superlogical.com/rex/)
+server in the Box for the Rex Mac and iOS apps. Rex is proprietary (free) and is
+installed from Superlogical's signed APT repository (see
+[SECURITY.md](../SECURITY.md#download-trust-by-tool-tier)).
+
+The Box starts your Rex server whenever it starts. By default the server listens
+only on its owner-only Unix socket inside the Box, so nothing outside can reach
+it. To attach from your Mac or iPhone, answer yes to the Tailscale question in
+`sqrbx-setup multiplexers`, or create the marker yourself:
+
+```bash
+touch ~/.squarebox-rex-tailscale
+rex server stop; rex server start --tailscale
+rex server status        # first time only: open the sign-in link it shows
+rex server tailscale pair  # QR code for pairing a phone
+```
+
+The Box joins your tailnet as the device `rex` (the default name). Only your own
+Tailscale identity is admitted. The enrolled identity and Rex's sessions are
+kept in the Managed home (`~/.local/state/rex`), so they survive Box
+replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
+and restart the server, or run `rex server tailscale logout` to remove the
+device as well.
+
+`sqrbx-update` does not upgrade Rex. Every Box replacement (for example an image
+upgrade) reinstalls the current stable release.
 
 ## Keyboard shortcuts
 
@@ -391,9 +427,9 @@ container environment variables (set to an empty string to opt out of a tier):
 |----------|---------|---------|
 | `SQUAREBOX_DC_AI` | `claude` | AI assistants (`claude,copilot,gemini,codex,opencode,pi,omp`) |
 | `SQUAREBOX_DC_SDKS` | `node` | SDKs (`node,python,go,dotnet,rust`) |
-| `SQUAREBOX_DC_EDITORS` | _(none)_ | Editors (`micro,edit,fresh,helix,nvim`; Helix launches as `hx`) |
+| `SQUAREBOX_DC_EDITORS` | _(none)_ | Editors (`micro,edit,fresh,helix,nvim,ttt`; Helix launches as `hx`) |
 | `SQUAREBOX_DC_TUIS` | _(none)_ | TUI tools (`lazygit,gh-dash,yazi,elio`) |
-| `SQUAREBOX_DC_MULTIPLEXERS` | _(none)_ | Multiplexers (`tmux,zellij,herdr`) |
+| `SQUAREBOX_DC_MULTIPLEXERS` | _(none)_ | Multiplexers (`tmux,zellij,herdr,rex`) |
 
 To add or change tools after the fact, run `sqrbx-setup` from the integrated
 terminal.

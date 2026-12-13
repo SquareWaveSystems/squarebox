@@ -688,6 +688,31 @@ sb_verify() {
 	esac
 }
 
+# Trust an APT signing key only when its primary-key fingerprint set (subkeys
+# ignored) exactly matches the pinned, space-separated set. Shared by the image
+# build (GitHub CLI, Eza) and setup's Rex install so the rule cannot drift.
+#   sb_verify_apt_key NAME KEY_FILE "FPR [FPR...]" GNUPGHOME
+sb_verify_apt_key() {
+	local name="$1" file="$2" expected="$3" gnupg_home="$4" actual want
+	# shellcheck disable=SC2086 # split the space-separated fingerprint set
+	want=$(printf '%s\n' $expected | tr '[:lower:]' '[:upper:]' | sort -u | paste -sd' ' -)
+	[ -n "$want" ] || { echo "Error: no expected fingerprint configured for the ${name} APT key" >&2; return 1; }
+	[ -n "$gnupg_home" ] && [ -d "$gnupg_home" ] && [ ! -L "$gnupg_home" ] || {
+		echo "Error: no private GnuPG home for verifying the ${name} APT key" >&2
+		return 1
+	}
+	actual=$(GNUPGHOME="$gnupg_home" gpg --batch --quiet --show-keys --with-colons "$file" 2>/dev/null \
+		| awk -F: '$1 == "pub" { want_fpr = 1; next } want_fpr && $1 == "fpr" { print $10; want_fpr = 0 }' \
+		| sort -u | paste -sd' ' -)
+	if [ "$actual" != "$want" ]; then
+		echo "Error: ${name} APT signing key fingerprint mismatch" >&2
+		echo "  expected: ${want}" >&2
+		echo "  actual:   ${actual:-<none>}" >&2
+		return 1
+	fi
+	echo "Verified ${name} APT signing key: ${actual}"
+}
+
 # ── Fail-closed install implementation ───────────────────────────────
 
 _sb_archive_paths_safe() {
