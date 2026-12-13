@@ -93,6 +93,6 @@ fi
 # replacement. Sourced last (after Squarebox's aliases, Selections, and mise)
 # so it can override any default. Bash-only: the zsh/fish/pwsh handoffs above
 # exec before reaching it.
-[ -f ~/.bashrc.local ] && source ~/.bashrc.local
+[ -r ~/.bashrc.local ] && source ~/.bashrc.local
 
 [ -x /usr/local/lib/squarebox/motd.sh ] && /usr/local/lib/squarebox/motd.sh
