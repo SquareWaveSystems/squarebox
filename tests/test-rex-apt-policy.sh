@@ -37,23 +37,25 @@ done
 body=$(awk '/^_install_rex_inner\(\) \{/{on=1} on{print} on && /^}/{exit}' "$SETUP")
 [ -n "$body" ] || fail "setup.sh does not define _install_rex_inner"
 line() { printf '%s\n' "$body" | grep -nF -- "$1" | head -n1 | cut -d: -f1 || true; }
-verify=$(line '_rex_verify_key "$work/rex.asc"')
+verify=$(line 'sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS"')
 dearmor=$(line '--dearmor')
 source_list=$(line 'signed-by=')
 update=$(line '-qq update')
 download=$(line '-qq download rex')
-install=$(line 'apt_install "$deb"')
-for name in verify dearmor source_list update download install; do
+install=$(line 'apt_install --allow-downgrades "$deb"')
+hold=$(line 'apt-mark hold rex')
+for name in verify dearmor source_list update download install hold; do
 	[ -n "${!name}" ] || fail "_install_rex_inner is missing its $name step"
 done
 [ "$verify" -lt "$dearmor" ] && [ "$dearmor" -lt "$source_list" ] \
 	|| fail "the Rex key must be fingerprint-verified before it becomes an APT signer"
 [ "$source_list" -lt "$update" ] && [ "$update" -lt "$download" ] && [ "$download" -lt "$install" ] \
 	|| fail "Rex must authenticate its index and download before installing"
-grep -Fq 'awk -F: '"'"'$1 == "pub" { want_fpr = 1; next } want_fpr && $1 == "fpr" { print $10; want_fpr = 0 }'"'" "$SETUP" \
-	|| fail "_rex_verify_key must compare only primary-key fingerprints"
-grep -Fq 'if [ "$actual" != "$want" ]; then' "$SETUP" \
-	|| fail "_rex_verify_key must require the exact expected fingerprint set"
+[ "$install" -lt "$hold" ] || fail "Rex must be held against same-named archive packages after install"
+# The fingerprint rule itself is shared with the image build and checked by
+# test-apt-key-policy.sh; setup must not carry a private copy.
+grep -Fq 'awk -F: '"'"'$1 == "pub"' "$SETUP" \
+	&& fail "setup.sh duplicates the APT key fingerprint rule instead of using sb_verify_apt_key"
 
 # APT must stay confined to private state and secure defaults.
 for opt in 'Dir::Etc::SourceList=$work/' 'Dir::Etc::SourceParts=$work/' 'Dir::State::Lists=$work/' \

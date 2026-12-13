@@ -111,6 +111,13 @@ validate_selection_state_dir() {
 # Box-tier packages live in the writable layer and disappear when a Box is
 # replaced, while their Selection lives in the Workspace. Ask setup to
 # reconcile only when Observed state is missing or needs a managed migration.
+# Mirrors setup.sh: Rex is observed only as the held vendor package, so an
+# archive package of the same name (Debian's Perl Rex) is reconciled away.
+rex_observed() {
+	command -v rex >/dev/null 2>&1 \
+		&& [ "$(dpkg-query -W -f='${Status}' rex 2>/dev/null || true)" = "hold ok installed" ]
+}
+
 box_reconcile_needed() {
 	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
 	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
@@ -125,7 +132,7 @@ box_reconcile_needed() {
 			"$managed_home/.config/tmux/tmux.conf" || return 0
 	fi
 	if selection_contains "$state/multiplexer" rex; then
-		command -v rex >/dev/null 2>&1 || return 0
+		rex_observed || return 0
 	fi
 	if selection_contains "$state/shell" zsh; then
 		command -v zsh >/dev/null 2>&1 || return 0
@@ -173,7 +180,7 @@ rex_server_args() {
 
 rex_server_wanted() {
 	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
-	selection_contains "$state/multiplexer" rex && command -v rex >/dev/null 2>&1
+	selection_contains "$state/multiplexer" rex && rex_observed
 }
 
 start_rex_server() {

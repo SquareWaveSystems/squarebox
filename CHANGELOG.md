@@ -7,8 +7,10 @@
 - `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
   installed from Superlogical's signed APT repository through a private APT
   configuration with a pinned signing-key fingerprint, and the vendor
-  repository is never added to the Box's system sources. It is started with the
-  Box and is socket-only unless you opt in to serving it over Tailscale (ADR 0012).
+  repository is never added to the Box's system sources. The package is held so
+  `apt upgrade` cannot swap in the archive's unrelated `rex`, and a vendor
+  outage never stops a Box from starting. It is started with the Box and is
+  socket-only unless you opt in to serving it over Tailscale (ADR 0012).
 - Explicit, transactional conversion between native PowerShell and Git Bash
   lifecycle adapters without changing the Box, image, Workspace, or Managed home.
 - Recoverable Box replacement: handled late failures restore the prior runnable

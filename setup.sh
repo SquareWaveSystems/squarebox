@@ -8,6 +8,7 @@ set -euo pipefail
 
 SB_RERUN=false
 SB_RECONCILE=false
+SB_BOX_RECONCILE=false
 SB_SECTIONS=()
 
 while [[ $# -gt 0 ]]; do
@@ -20,6 +21,7 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--reconcile-box)
 			SB_RECONCILE=true
+			SB_BOX_RECONCILE=true
 			SB_RERUN=true
 			SB_SECTIONS=(editors multiplexers shell)
 			shift
@@ -1918,22 +1920,6 @@ SB_REX_APT_SUITE="stable"
 SB_REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
 SB_REX_KEY_FINGERPRINTS="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
 
-_rex_verify_key() {
-	local file="$1" gnupg_home="$2" actual want
-	# shellcheck disable=SC2086 # split the space-separated fingerprint set
-	want=$(printf '%s\n' $SB_REX_KEY_FINGERPRINTS | tr '[:lower:]' '[:upper:]' | sort -u | paste -sd' ' -)
-	[ -n "$want" ] || { echo "Error: no expected fingerprint configured for the Rex APT key" >&2; return 1; }
-	actual=$(GNUPGHOME="$gnupg_home" gpg --batch --quiet --show-keys --with-colons "$file" 2>/dev/null \
-		| awk -F: '$1 == "pub" { want_fpr = 1; next } want_fpr && $1 == "fpr" { print $10; want_fpr = 0 }' \
-		| sort -u | paste -sd' ' -)
-	if [ "$actual" != "$want" ]; then
-		echo "Error: Rex APT signing key fingerprint mismatch" >&2
-		echo "  expected: ${want}" >&2
-		echo "  actual:   ${actual:-<none>}" >&2
-		return 1
-	fi
-}
-
 _install_rex_inner() {
 	local work log deb package
 	local -a debs apt_opts
@@ -1946,7 +1932,7 @@ _install_rex_inner() {
 		echo "Error: failed to download the Rex APT signing key from $SB_REX_KEY_URL" >&2
 		return 1
 	fi
-	_rex_verify_key "$work/rex.asc" "$work/gnupg" || return 1
+	sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS" "$work/gnupg" || return 1
 	if ! GNUPGHOME="$work/gnupg" gpg --batch --yes --dearmor -o "$work/rex.gpg" < "$work/rex.asc"; then
 		echo "Error: could not convert the verified Rex APT signing key" >&2
 		return 1
@@ -1991,12 +1977,29 @@ _install_rex_inner() {
 	package=$(dpkg-deb -f "$deb" Package 2>/dev/null) || package=""
 	[ "$package" = rex ] || { echo "Error: downloaded package is not rex: ${package:-<unreadable>}" >&2; return 1; }
 
-	apt_install "$deb" || return 1
-	command -v rex >/dev/null 2>&1 || { echo "Error: rex not observable after install" >&2; return 1; }
+	# --allow-downgrades replaces a same-named archive package (Debian's Perl
+	# Rex, 1.14.x) that would otherwise outrank the vendor's 1.0.x.
+	apt_install --allow-downgrades "$deb" || return 1
+	# The vendor repository is not a system source, so system APT sees the
+	# installed package only by its generic name. Hold it so `apt upgrade`
+	# cannot replace the server with that archive package.
+	if ! log=$(sudo -n apt-mark hold rex 2>&1); then
+		echo "Error: could not hold the Rex package against archive upgrades" >&2
+		printf '%s\n' "$log" >&2
+		return 1
+	fi
+	rex_observed || { echo "Error: Rex not observable after install" >&2; return 1; }
+}
+
+# Observed only when the held vendor package provides `rex`: an unheld package
+# may be the unrelated archive `rex`, which reconciliation replaces.
+rex_observed() {
+	command -v rex >/dev/null 2>&1 \
+		&& [ "$(dpkg-query -W -f='${Status}' rex 2>/dev/null)" = "hold ok installed" ]
 }
 
 install_rex() {
-	if command -v rex &>/dev/null; then
+	if rex_observed; then
 		echo "Rex already installed, skipping."
 		return 0
 	fi
@@ -2017,9 +2020,16 @@ configure_rex_tailscale() {
 	if $HAS_GUM; then
 		local current=false
 		[ -f "$marker" ] && current=true
-		gum_confirm_or_cancel \
-			"Serve Rex to your Mac/iPhone over Tailscale? (signs this Box in as a tailnet device)" \
-			--default="$current" && want=true
+		# This prompt follows installation, so cancelling it must not abandon
+		# the Selection commit: Esc/Ctrl-C leaves the preference unchanged.
+		local rc=0
+		gum confirm "Serve Rex to your Mac/iPhone over Tailscale? (signs this Box in as a tailnet device)" \
+			--default="$current" || rc=$?
+		case "$rc" in
+			0) want=true ;;
+			1) ;;
+			*) echo "Rex Tailscale preference left unchanged."; return 0 ;;
+		esac
 	else
 		local current=n answer
 		[ -f "$marker" ] && current=y
@@ -2066,6 +2076,11 @@ for mux in $(echo "$mux_list" | tr ',' ' '); do
 		rex)
 			if install_rex; then installed_mux+=("rex"); committed_mux+=("rex")
 				configure_rex_tailscale || record_failure "Rex Tailscale preference could not be saved"
+			elif $SB_BOX_RECONCILE; then
+				# Box start must not depend on the vendor repository (ADR 0012):
+				# keep the Selection and retry at the next start or sqrbx-setup.
+				echo "WARNING: Rex could not be reinstalled; the Box starts without it." >&2
+				committed_mux+=("rex")
 			else
 				record_failure "Rex installation failed; new Selection was not committed"
 				[[ ",$mux_prev," == *",rex,"* ]] && committed_mux+=("rex")

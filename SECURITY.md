@@ -222,7 +222,10 @@ vendor's signing key and trusts it only if its primary-key fingerprint set equal
 `SB_REX_KEY_FINGERPRINTS`. Unprivileged APT then authenticates the signed index
 and downloads one `rex` package, using a private source list, keyring, lists
 directory, and cache that explicitly refuse insecure or unauthenticated
-repositories. That `.deb` is installed with the normal Box-tier `apt_install`.
+repositories. That `.deb` is installed with the normal Box-tier `apt_install`
+and then held (`apt-mark hold rex`), because the Ubuntu archive carries an
+unrelated, higher-versioned package of the same name that `apt upgrade` would
+otherwise substitute.
 The vendor repository never enters `/etc/apt`, so its availability cannot affect
 other Box-tier installs. `tests/test-rex-apt-policy.sh` asserts this policy
 statically. The pinned fingerprint was cross-checked against the vendor's

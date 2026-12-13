@@ -227,7 +227,9 @@ suite_setup_editors() {
 	echo "opencode,pi" > /workspace/.squarebox/ai-tool
 	echo "micro,edit,fresh,helix,nvim" > /workspace/.squarebox/editors
 	echo "lazygit,gh-dash,yazi,elio" > /workspace/.squarebox/tuis
-	echo "tmux,zellij,herdr,rex" > /workspace/.squarebox/multiplexer
+	# Rex is added separately below: its vendor APT repository must not gate
+	# the required setup.box-tier Evidence.
+	echo "tmux,zellij,herdr" > /workspace/.squarebox/multiplexer
 	echo "node,go" > /workspace/.squarebox/sdks
 	# Shell section (experimental): exercise the bash path here. The zsh
 	# install (apt zsh + Oh My Zsh + two plugin clones) is network-heavy and
@@ -280,7 +282,12 @@ suite_setup_editors() {
 	run_test "3.8a tmux installed" command -v tmux
 	run_test "3.8b zellij installed" command -v zellij
 	run_test "3.8c herdr installed" command -v herdr
+	# Advisory (not in e2e-required.tsv): Rex depends on Superlogical's APT
+	# repository, so it is installed in its own pass after required Evidence.
+	echo "tmux,zellij,herdr,rex" > /workspace/.squarebox/multiplexer
+	run_test "3.8d0 rex setup completes" /usr/local/lib/squarebox/setup.sh --reconcile-selection multiplexers </dev/null
 	run_test "3.8d rex installed" command -v rex
+	run_test_grep "3.8d2 rex package is held against archive upgrades" "^rex$" apt-mark showhold
 	# Without the Managed-home opt-in marker the server is socket-only.
 	run_test "3.8e rex server starts" rex server start --log-format text
 	run_test_grep "3.8f rex server is not on the tailnet by default" "tailscale: disabled" rex server status

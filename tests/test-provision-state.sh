@@ -183,6 +183,20 @@ printf '%s\n' "\$*" >> '$REX_CALLS'
 exit "\${REX_FIXTURE_RC:-0}"
 REX
 chmod +x "$BIN/rex"
+# An unheld `rex` may be the archive's unrelated Perl Rex, so it is not observed.
+printf '#!/bin/bash\nexit 1\n' > "$BIN/dpkg-query"
+chmod +x "$BIN/dpkg-query"
+if PATH="$BIN" box_reconcile_needed; then
+	ok "an unheld rex package requires reconciliation"
+else
+	not_ok "an unheld rex package requires reconciliation"
+fi
+if PATH="$BIN" start_rex_server 2>/dev/null && [ ! -s "$REX_CALLS" ]; then
+	ok "an unheld rex is never started as the Rex server"
+else
+	not_ok "an unheld rex is never started as the Rex server"
+fi
+printf '#!/bin/bash\nprintf "hold ok installed"\n' > "$BIN/dpkg-query"
 if PATH="$BIN" box_reconcile_needed; then
 	not_ok "observed rex needs no reconciliation"
 else
@@ -218,7 +232,7 @@ printf 'tmux\n' > "$STATE/multiplexer"
 PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
 assert_true "[ ! -s '$REX_CALLS' ]" \
 	"an unselected Rex is never started"
-rm -f "$BIN/rex" "$REX_CALLS" "$STATE/multiplexer"
+rm -f "$BIN/rex" "$BIN/dpkg-query" "$REX_CALLS" "$STATE/multiplexer"
 
 # Exercise the real non-interactive reconcile path with a fixture tmux as the
 # observed package and a fixture tool library (this path performs no network).

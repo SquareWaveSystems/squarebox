@@ -34,26 +34,41 @@ unprivileged APT configuration:
 
 - The signing key is downloaded over HTTPS and trusted only if its primary-key
   fingerprint set exactly matches `SB_REX_KEY_FINGERPRINTS` in `setup.sh`.
-  This follows the same rule as the Dockerfile's image-tier APT keys.
+  The check is `sb_verify_apt_key` in `tool-lib.sh`, the same function the
+  Dockerfile uses for the image-tier APT keys.
 - APT uses a private source list, keyring, lists directory, and cache under the
   setup run's temporary directory. Insecure and unauthenticated repositories
   are explicitly refused. It refreshes the signed index and downloads exactly
   one `rex` package.
 - The authenticated `.deb` is installed through `apt_install`, as the verified
   PowerShell `.deb` is, so its Ubuntu dependencies resolve normally.
+- The package name `rex` is also used by an unrelated archive package (Debian's
+  Perl Rex; 1.16.1 in Ubuntu 26.04 universe), which outranks the vendor's 1.0.x. Because system APT does
+  not know the vendor source, `apt upgrade` would replace the server with it.
+  Setup therefore installs with `--allow-downgrades` and `apt-mark hold rex`.
+  Setup and the entrypoint observe Rex only as the held package, so an unheld
+  `rex` is reconciled back to the vendor build and never started as the server.
 - The vendor repository is never added to the Box's system APT sources. An
   outage there therefore cannot break other Box-tier installs, matching the
   build-only treatment of image-tier vendor repositories.
 
 `tests/test-rex-apt-policy.sh` asserts this ordering and configuration
 statically. `tests/test-provision-install-failures.sh` covers fingerprint
-mismatch, index authentication failure, and success.
+mismatch, index authentication failure, success, the held-package rule, and a
+vendor outage during Box reconciliation.
+
+Box start must not depend on the vendor repository. When `--reconcile-box`
+cannot reinstall Rex, it warns, keeps the Selection, and does not fail, so the
+Box starts without Rex and retries at the next start or `sqrbx-setup`. For the
+same reason, the e2e suite installs Rex in an advisory pass after the required
+`setup.box-tier` Evidence, so a vendor outage cannot block Candidate promotion.
 
 When Rex is selected and observed, the entrypoint runs `rex server start` as the
 Box user. By default the server listens only on its owner-only Unix socket in
 the Managed home, so nothing is exposed outside the Box. Tailscale is an
 explicit opt-in: setup asks for it interactively and records the answer as the
-Managed-home marker `~/.squarebox-rex-tailscale`. When that marker is present,
+Managed-home marker `~/.squarebox-rex-tailscale`. Cancelling that prompt leaves
+the marker unchanged and still commits the multiplexer Selection. When that marker is present,
 the entrypoint adds `--tailscale`. Rex requires this flag at every start,
 because a restarted server reverts to its start flags. The enrolled node
 identity persists in `~/.local/state/rex` in the Managed home. Squarebox never
