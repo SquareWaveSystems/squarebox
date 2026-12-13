@@ -8,6 +8,12 @@ matrix is not required.
 Native PowerShell remains a separate adapter and does not claim `SSH_AUTH_SOCK` forwarding;
 adapter boundaries are covered by automated/static checks.
 
+- [ ] On rootless Podman (Fedora, enforcing SELinux), confirm `auto` memory and
+  CPU limits are applied when the cgroup controllers are delegated, and that
+  install prints a note instead of failing when they are not.
+- [ ] On Docker Desktop (macOS or Windows), confirm `auto` limits match the VM's
+  resources and that `docker inspect` shows them on the Box.
+
 ## Windows adapter migration
 
 - [ ] Install with Git Bash under a custom path containing spaces and non-ASCII

@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "fields": [
     "FORMAT",
     "INSTALL_ID",
@@ -26,22 +26,35 @@
     "SHELL_RC",
     "ORIGIN",
     "HOME_VOLUME_ADOPTED",
-    "MOUNT_SSH"
+    "MOUNT_SSH",
+    "FORWARD_SSH_AGENT",
+    "MEMORY_LIMIT",
+    "CPU_LIMIT"
   ],
   "readable_formats": {
     "1": {
       "absent_fields": {
-        "MOUNT_SSH": "0"
+        "MOUNT_SSH": "0",
+        "FORWARD_SSH_AGENT": "0",
+        "MEMORY_LIMIT": "auto",
+        "CPU_LIMIT": "auto"
       }
     },
     "2": {
+      "absent_fields": {
+        "FORWARD_SSH_AGENT": "0",
+        "MEMORY_LIMIT": "auto",
+        "CPU_LIMIT": "auto"
+      }
+    },
+    "3": {
       "absent_fields": {}
     }
   },
   "rules": [
     {
       "id": "closed-field-set",
-      "contract": "Every field of the record's format appears exactly once; unknown, duplicate, and missing fields fail closed. FORMAT=1 omits MOUNT_SSH and must not contain it."
+      "contract": "Every field of the record's format appears exactly once; unknown, duplicate, and missing fields fail closed. A field a readable older format predates must be absent from it."
     },
     {
       "id": "data-only",
@@ -49,7 +62,7 @@
     },
     {
       "id": "known-formats-only",
-      "contract": "Writers emit FORMAT=2. Readers accept FORMAT=2 and FORMAT=1, reading each absent field at its listed default; future formats fail closed."
+      "contract": "Writers emit FORMAT=3. Readers accept FORMAT=3, FORMAT=2, and FORMAT=1, reading each absent field at its listed default; future formats fail closed."
     },
     {
       "id": "normalized-absolute-paths",
@@ -61,7 +74,11 @@
     },
     {
       "id": "boolean-flags",
-      "contract": "BUILD, EDGE, HOME_VOLUME_ADOPTED, and MOUNT_SSH are 0 or 1, and EDGE requires BUILD."
+      "contract": "BUILD, EDGE, HOME_VOLUME_ADOPTED, MOUNT_SSH, and FORWARD_SSH_AGENT are 0 or 1, and EDGE requires BUILD."
+    },
+    {
+      "id": "resource-limits",
+      "contract": "MEMORY_LIMIT is auto, 0, or a whole number of m/g units; CPU_LIMIT is auto, 0, or a CPU count with up to two decimals. auto is resolved from the runtime on each rebuild; 0 removes the limit."
     },
     {
       "id": "source-image-coherence",

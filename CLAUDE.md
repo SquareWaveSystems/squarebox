@@ -67,14 +67,23 @@ Publishable versions are `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is
 excluded so the GitHub Release and OCI aliases share one unambiguous identity.
 
 Both adapters persist effective settings. Rebuild functions locate adjacent
-state and reuse paths/runtime/volume/UID/GID/build/channel/SSH-mount choices.
-Uninstallers parse that state, verify resource labels, and refuse unrelated
-fixed-name resources. Writers emit `FORMAT=2`; readers also accept `FORMAT=1`,
-which lacks `MOUNT_SSH` (read as `0`). See ADR 0010 before adding a field.
+state and reuse paths/runtime/volume/UID/GID/build/channel/SSH and resource-limit
+choices. Uninstallers parse that state, verify resource labels, and refuse
+unrelated fixed-name resources. Writers emit `FORMAT=3`; readers also accept
+`FORMAT=2` (lacks `FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, `CPU_LIMIT`) and
+`FORMAT=1` (also lacks `MOUNT_SSH`), reading absent fields at their schema
+defaults. See ADR 0010 and ADR 0011 before adding a field.
+
 On Windows, the format has an aligned closed field set but native
 PowerShell and Git Bash path/profile values are adapter-native; only the creating
 adapter may consume that state. Pre-v1.1 installs need explicit adoption; an
 adopted unlabeled volume also needs force before purge.
+
+The Workspace is read-write to every Box process, including unattended agents.
+Both installers refuse a Workspace that resolves to, contains, or overlaps host
+files the host executes (home, install directory, hidden home configuration,
+PowerShell profile, system directories). Keep that guard when changing path
+handling.
 
 The private Git identity at `.squarebox/identity/git` contains name/email only.
 Never mount, chown, or copy the host's real `~/.config/git`.
@@ -159,8 +168,10 @@ CurrentUserAllHosts-compatible integration and validate the final Box start.
 It does not forward `SSH_AUTH_SOCK` and mounts the native user's `.ssh`
 directory read-only only on explicit opt-in (`-MountSsh` or
 `SQUAREBOX_MOUNT_SSH=1`, persisted as `MOUNT_SSH`). Both adapters default to no
-`.ssh` directory mount; the Bash adapter's agent forwarding mounts only
-`config`/`known_hosts`. Git Bash uses the separate Bash adapter and owns its
+SSH access. The Bash adapter forwards an agent only on explicit opt-in
+(`SQUAREBOX_FORWARD_SSH_AGENT=1`, persisted as `FORWARD_SSH_AGENT`) and then
+mounts only `config`/`known_hosts`; native PowerShell records `0` and rejects
+the opt-in. Git Bash uses the separate Bash adapter and owns its
 MSYS shell integration and agent-socket translation. Keep the shared state field
 names and semantic intent aligned, but fail closed rather than cross-consuming
 adapter-native lifecycle state.

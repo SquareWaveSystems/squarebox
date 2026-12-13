@@ -62,6 +62,11 @@ services:
 
     # Fork-bomb insurance: a runaway Box process cannot exhaust host PIDs.
     pids_limit: 4096
+    # Bound memory and CPU so a runaway build or unattended AI agent cannot
+    # starve the host. Compose cannot measure the host, so set these in .env
+    # for your server; 0 removes a limit.
+    mem_limit: ${SQUAREBOX_MEMORY_LIMIT:-8g}
+    cpus: ${SQUAREBOX_CPU_LIMIT:-0}
 
 volumes:
   squarebox-home:

@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temporary:
     home.mkdir()
     state_dir.mkdir(parents=True)
     base = {
-        "FORMAT": "2",
+        "FORMAT": "3",
         "INSTALL_ID": "test-install-123",
         "RUNTIME": "docker",
         "INSTALL_DIR": str(install_dir),
@@ -48,6 +48,9 @@ with tempfile.TemporaryDirectory() as temporary:
         "ORIGIN": "https://github.com/SquareWaveSystems/squarebox.git",
         "HOME_VOLUME_ADOPTED": "0",
         "MOUNT_SSH": "0",
+        "FORWARD_SSH_AGENT": "0",
+        "MEMORY_LIMIT": "auto",
+        "CPU_LIMIT": "auto",
     }
     env = os.environ.copy()
     env.update({

@@ -22,7 +22,7 @@ The installer detects your runtime and asks which to use if both are installed.
 curl -fsSL https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.sh | bash
 ```
 
-**Windows (PowerShell 7+)**
+**Windows (PowerShell 7.2+)**
 
 ```powershell
 irm https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.ps1 | iex
@@ -184,7 +184,10 @@ Security
 --------
 
 The Box is a development environment with access to your mounted files and
-credentials. SSH-directory mounts require explicit opt-in.
+credentials. SSH agent forwarding and SSH-directory mounts require explicit
+opt-in, and the Box has memory and CPU limits. If you run AI agents unattended
+(Pi, or the `*-yolo` aliases), read
+[Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) first.
 See [SECURITY.md](SECURITY.md) for SSH access, the trust model, artifact
 verification, and vulnerability reporting.
 

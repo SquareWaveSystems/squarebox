@@ -26,10 +26,13 @@ The Bash and PowerShell lifecycle adapters:
    `user.email`; the host's real Git config and credential helpers are not mounted.
 5. Create a named Managed-home volume and a labeled Box owned by one Install identity.
 6. Mount the Workspace read-write, the private Git identity, optional SSH access,
-   and explicitly documented managed configuration. Bash/POSIX and Git Bash
-   adapters forward `SSH_AUTH_SOCK` when available and otherwise mount SSH files
-   read-only only on explicit opt-in; native PowerShell provides only the
-   opt-in read-only SSH-file path.
+   and explicitly documented managed configuration. SSH access is off by
+   default: Bash/POSIX and Git Bash adapters forward `SSH_AUTH_SOCK` only on
+   explicit opt-in, and either adapter mounts SSH files read-only only on a
+   separate explicit opt-in; native PowerShell provides only the opt-in
+   read-only SSH-file path.
+   The installer refuses a Workspace that would let the Box change files the
+   host executes (see [Running unattended AI agents](#running-unattended-ai-agents)).
 7. Add a sentinel-delimited shell integration block that reads the recorded
    Install identity for launch, rebuild, and uninstall operations.
 
@@ -72,20 +75,29 @@ asset. Download-and-inspect is the safer default.
 
 ## SSH access
 
-The Box does not receive your SSH private-key files by default, because anything
-running inside it, including unattended `*-yolo` AI agents, could read them.
+The Box receives no SSH access by default: no private-key files and no
+forwarded agent. Anything running inside it, including Pi and the unattended
+`*-yolo` AI agents, could read those keys or use that agent.
 
-- **SSH agent (recommended).** When `SSH_AUTH_SOCK` points at a running agent,
-  the Bash/POSIX and Git Bash adapters forward the agent socket and mount only
-  `~/.ssh/config` and `~/.ssh/known_hosts` read-only. Key files stay on the
-  host, though Box processes can ask the agent to sign while the socket is
-  available.
-- **No agent.** `~/.ssh` is not mounted, and install prints a note. To mount
-  the directory read-only instead, opt in with `SQUAREBOX_MOUNT_SSH=1` (native
-  PowerShell: `.\install.ps1 -MountSsh` or `$env:SQUAREBOX_MOUNT_SSH = '1'`).
-  The choice is recorded in the Install identity and reused by
-  `sqrbx-rebuild`; set `SQUAREBOX_MOUNT_SSH=0` (or `-MountSsh:$false`) on a
-  rebuild to turn it back off.
+- **SSH agent (recommended opt-in).** With `SQUAREBOX_FORWARD_SSH_AGENT=1` and
+  `SSH_AUTH_SOCK` pointing at a running agent, the Bash/POSIX and Git Bash
+  adapters forward the agent socket and mount only `~/.ssh/config` and
+  `~/.ssh/known_hosts` read-only. Key files stay on the host, but every Box
+  process can ask the agent to sign with every loaded key while the socket is
+  available. Load keys with `ssh-add -c` so each use needs your confirmation,
+  and prefer a dedicated key with narrow scope (for example a deploy key for
+  one repository) over your personal key. When an agent is running but not
+  forwarded, install prints how to opt in.
+- **Directory mount.** To mount `~/.ssh` read-only instead when no agent is
+  forwarded, opt in with `SQUAREBOX_MOUNT_SSH=1` (native PowerShell:
+  `.\install.ps1 -MountSsh` or `$env:SQUAREBOX_MOUNT_SSH = '1'`). This exposes
+  every file in the directory, private keys included, to every Box process.
+
+Both choices are recorded in the Install identity (`FORWARD_SSH_AGENT`,
+`MOUNT_SSH`) and reused by `sqrbx-rebuild`; set the variable to `0` (or
+`-MountSsh:$false`) on a rebuild to turn it back off. Native PowerShell never
+forwards an agent and rejects `SQUAREBOX_FORWARD_SSH_AGENT=1`. See ADR 0010 and
+ADR 0011.
 
 ## Release identity and verification
 
@@ -297,11 +309,12 @@ sections below give the details.
 | --- | --- | --- | --- | --- |
 | Linux capabilities | All dropped, then `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `KILL` re-added (Dev Container also adds `SYS_CHROOT`). | Only by editing Compose, `devcontainer.json`, or the runtime command yourself. The adapters expose no setting for this. | Extra capabilities such as `SYS_ADMIN` or `NET_ADMIN` widen the host kernel surface that container root can reach. | Keep the default set. |
 | PID limit | `4096`. | Same as capabilities. | Without a limit, a fork bomb in the Box can exhaust the host's process table. | Keep the limit. |
+| Memory and CPU limits | Adapters: `auto` (3/4 of runtime memory, CPU count minus one, re-measured each rebuild). Compose: `8g` memory, no CPU limit. | `SQUAREBOX_MEMORY_LIMIT` / `SQUAREBOX_CPU_LIMIT` (`-MemoryLimit` / `-CpuLimit`); `0` removes a limit. Recorded and reused on rebuild. | Without limits, a runaway build or agent can starve the host. | Keep `auto`, or set explicit limits on shared hosts. |
 | Package-management sudo | Passwordless `apt-get`, `apt-mark`, `dpkg`, `chown`, and `install` for `dev`, plus narrow `mv`/`rm` forms for staged `/usr/local/bin` promotion. | Not configurable. | This is effectively root inside the Box. It is not a barrier. | Treat every Box process as able to become root inside the Box. |
-| Workspace mount | Read-write at `/workspace`. | Choose the host directory at install time. | Box processes can modify or delete project files, including `.git/hooks` and other config that host tools later run. | Push work regularly, and check `.git/hooks` and build scripts before running them on the host after an unattended session. |
+| Workspace mount | Read-write at `/workspace`. | Choose the host directory at install time. The installers refuse one that overlaps files the host executes (see [The Workspace can change what the host runs](#the-workspace-can-change-what-the-host-runs)). | Box processes can modify or delete project files, including `.git/hooks` and other config that host tools later run. | Push work regularly, and check `.git/hooks` and build scripts before running them on the host after an unattended session. |
 | Managed home | Persistent volume holding history, `gh` auth, assistant logins, and SDKs. | Not configurable. | Any Box process can read every persisted token. | Use fine-grained, narrowly scoped tokens. Revoke them if the Box may be compromised. |
 | Git identity | Private name/email config only. The host's Git config and credential helpers are never mounted. | Not configurable. | — | — |
-| SSH access | Agent socket plus read-only `config`/`known_hosts` when an agent is available (Bash adapters). Otherwise none. | `SQUAREBOX_MOUNT_SSH=1` / `-MountSsh` mounts `~/.ssh` read-only when no agent is forwarded. | The opt-in exposes private keys to every Box process. A forwarded agent signs for any Box process while it is available. | Use an agent with per-use confirmation, or a dedicated narrow-scope key. Leave the directory mount off. |
+| SSH access | None: no forwarded agent and no key files. | `SQUAREBOX_FORWARD_SSH_AGENT=1` (Bash adapters only) forwards the agent socket plus read-only `config`/`known_hosts`. `SQUAREBOX_MOUNT_SSH=1` / `-MountSsh` mounts `~/.ssh` read-only when no agent is forwarded. Both are recorded and reused on rebuild. | A forwarded agent signs for any Box process while it is available. The directory mount exposes private keys to every Box process. | Use an agent with per-use confirmation (`ssh-add -c`), or a dedicated narrow-scope key. Leave the directory mount off. |
 | Network egress | Unrestricted outbound. The Box publishes no ports. | Not yet. An opt-in allowlist is proposed in [ADR 0013](docs/adr/0013-opt-in-egress-allowlist.md). | Any reachable host can receive Workspace content or tokens. On cloud VMs, `169.254.169.254` can hand out instance credentials. | Don't give unattended assistants credentials or Workspace content you couldn't afford to have exfiltrated. |
 | Unattended assistants | Off. The `*-yolo` aliases skip approval prompts only when you invoke them. | Use them or not, per invocation. | They combine every exposure in this table with no human in the loop. | Prefer approval modes. Use `*-yolo` only in a Box whose Workspace, tokens, and SSH access are scoped for it. |
 | Rootless Podman SELinux | `--security-opt label=disable` for the Box. | Not configurable. | SELinux container separation is off. Host file permissions and the declared mounts are the only boundary. | Validate on the target host before using sensitive credentials. |
@@ -323,7 +336,10 @@ Feature listens on port 2222, so `NET_BIND_SERVICE` is not needed, and logins
 were verified to succeed without `AUDIT_WRITE`.
 
 Linux capabilities are reduced, and the Box is bounded to 4096 PIDs so a
-runaway process cannot exhaust the host's process table. The Box has network
+runaway process cannot exhaust the host's process table. The lifecycle adapters
+also bound memory and CPU (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`;
+`auto` leaves the host a quarter of the runtime's memory and one CPU), and
+Compose defaults to an 8 GB memory limit; see ADR 0011. The Box has network
 access and the host resources explicitly mounted by its Install identity.
 Treat code and tools run inside it as having access to:
 
@@ -331,7 +347,8 @@ Treat code and tools run inside it as having access to:
 - the Managed home, including persisted tool credentials;
 - the installation-private Git name/email config;
 - an SSH agent socket, plus read-only `~/.ssh/config` and `~/.ssh/known_hosts`,
-  when the Bash/POSIX or Git Bash adapter forwards an available agent;
+  only when the operator opts in with `SQUAREBOX_FORWARD_SSH_AGENT=1` on the
+  Bash/POSIX or Git Bash adapter and an agent is available;
 - the read-only `~/.ssh` directory, including private keys, only when the
   operator opts in with `SQUAREBOX_MOUNT_SSH=1` (or `-MountSsh` on native
   PowerShell) and no agent is forwarded;
@@ -346,15 +363,87 @@ process can create that marker, so treat an opted-in Box as reachable from your
 own tailnet devices. Remove the marker and run `rex server tailscale logout` to
 withdraw it.
 
-Agent forwarding keeps private-key files on the host, but processes inside the
-Box can ask the forwarded agent to sign while the socket is available. Because
-AI assistants may run unattended in the Box (for example the `*-yolo` aliases),
-the `~/.ssh` directory is never mounted by default: without an agent the Box
-gets no SSH material and install prints how to opt in. The opt-in exposes every
-file in that directory, private keys included, read-only to all Box processes.
-It is recorded as `MOUNT_SSH` in the Install identity and reused on rebuild
-until a rebuild sets `SQUAREBOX_MOUNT_SSH=0`. Prefer an agent, ideally with
-per-use confirmation, or a dedicated key with narrow scope.
+## Running unattended AI agents
+
+Pi has no approval prompts, and the `*-yolo` aliases turn off the other
+assistants' prompts. For these agents, the Box and its mounts are the whole
+boundary. Prompt injection from a web page, issue, dependency, or file in the
+Workspace can direct the agent to use anything the Box can reach.
+
+### The Workspace can change what the host runs
+
+The Workspace is a read-write host directory. Anything in the Box can write
+files that host tools later execute in that directory:
+
+- Git hooks (`.git/hooks/*`) and Git config that runs commands
+  (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `core.pager`,
+  filters, and aliases), which run on the next host-side Git command;
+- editor and task-runner configuration (`.vscode/tasks.json`, `.envrc`,
+  `Makefile`, `package.json` scripts, `.devcontainer/`);
+- any script you run from the host afterward.
+
+Do Git and build work inside the Box. Before running host-side Git or tools in a
+Workspace an agent has used, review `.git/config` and `.git/hooks/` and the
+diff. When you must use host Git, run it with hooks and fsmonitor disabled:
+
+```bash
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false status
+```
+
+The installers refuse a Workspace that would expose host-executed files
+directly (`SQUAREBOX_WORKSPACE` or `-WorkspaceDir`), after resolving symlinks:
+
+- a filesystem root, or a directory containing the install directory or your
+  home directory;
+- a path inside the install directory other than its `workspace`
+  subdirectory, which would expose `install.sh` and the managed state that
+  `sqrbx-rebuild` runs on the host;
+- a path inside a hidden directory of your home (such as `~/.config` or
+  `~/.ssh`);
+- on Windows, a path inside `AppData`, or one that contains or lies inside
+  your PowerShell profile directory (`Documents\PowerShell`, including its
+  `Modules` and `Scripts`, or `Documents\WindowsPowerShell` from Git Bash);
+- on Linux and macOS, a path inside a system directory such as `/etc`, `/usr`,
+  or `/var/lib`; on Windows, a path that contains or lies inside the Windows,
+  Program Files, or ProgramData directory.
+
+On Windows and macOS the comparison ignores case, matching their default file
+systems.
+
+A recorded Workspace that later becomes unsafe (for example, replaced by a
+symlink) blocks the next rebuild. Use a dedicated project directory.
+
+### Credentials and network
+
+The Box has unrestricted outbound network access, and every credential in the
+Managed home is readable by every Box process. Limit what a compromised agent
+can do:
+
+- Authenticate `gh` with a fine-grained personal access token limited to the
+  repositories the agent works on, instead of the broad OAuth login
+  (`gh auth login --with-token`).
+- Use AI-provider API keys with spending limits, separate from keys you use
+  elsewhere.
+- Keep SSH access off, or forward an agent whose keys need confirmation
+  (`ssh-add -c`).
+- Never mount the Docker or Podman socket into the Box: it is equivalent to
+  root on the host.
+
+Squarebox does not yet filter outbound traffic (an opt-in allowlist is proposed
+in [ADR 0013](docs/adr/0013-opt-in-egress-allowlist.md)) or offer a mode without
+`sudo`; treat both as limits of the current design.
+
+### Servers and NAS hosts
+
+Reaching a Compose Box through `docker exec` needs runtime access, which is
+root-equivalent on the host for rootful Docker. On a shared server, run each
+user's Box under rootless Podman or rootless Docker, or enable user-namespace
+remapping. Pin `SQUAREBOX_IMAGE_REF` to the `image_ref` digest from
+`release.json`, not a mutable tag, and use `docker compose exec -u dev` so you
+do not land in a root shell. On Unraid and other root-run runtimes, mount a
+dedicated share as the Workspace, never `/mnt/user` or `/boot`.
+
+## Host identity mapping
 
 The entrypoint validates numeric UID/GID inputs and refuses unsafe Managed-home
 dotfile symlinks. On native Linux, an unprivileged lifecycle install also
