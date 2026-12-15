@@ -123,18 +123,18 @@ fi
 
 rm -f "$BIN/tmux"
 if PATH="$BIN" box_reconcile_needed; then
-	ok "missing Box-tier tmux requires reconciliation"
+	ok "missing container-tier tmux requires reconciliation"
 else
-	not_ok "missing Box-tier tmux requires reconciliation"
+	not_ok "missing container-tier tmux requires reconciliation"
 fi
 
 printf '\n' > "$STATE/multiplexer"
 printf 'nvim\n' > "$STATE/editors"
 printf 'true\n' > "$STATE/nvim-lazyvim"
 if PATH="$BIN" box_reconcile_needed; then
-	ok "LazyVim Selection reconciles its Box-tier compiler"
+	ok "LazyVim Selection reconciles its container-tier compiler"
 else
-	not_ok "LazyVim Selection reconciles its Box-tier compiler"
+	not_ok "LazyVim Selection reconciles its container-tier compiler"
 fi
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/cc"
 chmod +x "$BIN/cc"
@@ -145,12 +145,12 @@ else
 fi
 rm -f "$BIN/cc" "$STATE/editors" "$STATE/nvim-lazyvim"
 
-# PowerShell reconciles when pwsh or its managed profile is missing from the Box.
+# PowerShell reconciles when pwsh or its managed profile is missing from squarebox.
 printf 'pwsh\n' > "$STATE/shell"
 if PATH="$BIN" box_reconcile_needed; then
-	ok "missing Box-tier pwsh requires reconciliation"
+	ok "missing container-tier pwsh requires reconciliation"
 else
-	not_ok "missing Box-tier pwsh requires reconciliation"
+	not_ok "missing container-tier pwsh requires reconciliation"
 fi
 printf '#!/usr/bin/env bash\nexit 0\n' > "$BIN/pwsh"
 chmod +x "$BIN/pwsh"
@@ -169,12 +169,12 @@ fi
 rm -f "$BIN/pwsh" "$STATE/shell"
 rm -rf "$HOME_DIR/.config/powershell"
 
-# Rex is Box-tier (dpkg installs it into /usr/bin), so a replaced Box reconciles it.
+# Rex is container-tier (dpkg installs it into /usr/bin), so a replaced container reconciles it.
 printf 'rex\n' > "$STATE/multiplexer"
 if PATH="$BIN" box_reconcile_needed; then
-	ok "missing Box-tier rex requires reconciliation"
+	ok "missing container-tier rex requires reconciliation"
 else
-	not_ok "missing Box-tier rex requires reconciliation"
+	not_ok "missing container-tier rex requires reconciliation"
 fi
 REX_CALLS="$TMP/rex.calls"
 cat > "$BIN/rex" <<REX
@@ -243,9 +243,9 @@ rm -f "$HOME_DIR/.squarebox-rex-tailscale"
 : > "$REX_CALLS"
 if REX_FIXTURE_RC=7 PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"; then
 	assert_true "grep -q 'Rex server failed to start' '$TMP/rex-start.err'" \
-		"a Rex start failure is visible but does not block the Box"
+		"a Rex start failure is visible but does not block squarebox"
 else
-	not_ok "a Rex start failure is visible but does not block the Box"
+	not_ok "a Rex start failure is visible but does not block squarebox"
 fi
 : > "$REX_CALLS"
 printf 'tmux\n' > "$STATE/multiplexer"

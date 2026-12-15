@@ -4,9 +4,13 @@ Squarebox is a portable, containerized development environment whose installatio
 
 ## Language
 
-**Box**:
-A runnable Squarebox development environment made from an image, persistent home, workspace, and managed configuration.
-_Avoid_: Container, sandbox, instance when referring to the complete user environment
+**Squarebox**:
+The runnable development environment made from an image, persistent home, workspace, and managed configuration. Written lowercase ("squarebox") in running prose.
+_Avoid_: Box, the Box (ambiguous with other projects), sandbox, instance
+
+**Container**:
+The disposable runtime container that runs the image. Rebuild and reset replace it; container-tier packages go with it, while the Managed home and Workspace survive.
+_Avoid_: Squarebox when only the replaceable container is meant
 
 **Candidate**:
 An exact source revision, multi-architecture image digest, and matched installer assets being evaluated for publication.
@@ -28,19 +32,19 @@ A file, directory, container, image reference, or volume whose ownership by an I
 _Avoid_: Any resource with a familiar fixed name
 
 **Managed home**:
-The persistent user-home volume that survives Box replacement and holds user-owned configuration, authentication, toolchains, and history.
+The persistent user-home volume that survives container replacement and holds user-owned configuration, authentication, toolchains, and history.
 _Avoid_: Home directory when persistence semantics matter
 
 **Workspace**:
-The host-owned project tree exposed inside a Box for development work.
+The host-owned project tree exposed inside a container for development work.
 _Avoid_: Squarebox state directory
 
 **Selection**:
-A user's desired optional tools, SDKs, multiplexers, and shell for a Box.
+A user's desired optional tools, SDKs, multiplexers, and shell for a container.
 _Avoid_: Installed state
 
 **Observed state**:
-The tools and generated configuration actually present and usable in the current Box and Managed home.
+The tools and generated configuration actually present and usable in the current container and Managed home.
 _Avoid_: Saved Selection
 
 **Evidence**:
@@ -48,5 +52,5 @@ A machine-readable assertion emitted by the exact scenario that exercised a rele
 _Avoid_: Green job, inferred pass
 
 **Tool tier**:
-The lifecycle that owns a tool: image tier, Box tier, or Managed-home tier.
+The lifecycle that owns a tool: image tier, container tier, or Managed-home tier.
 _Avoid_: Core/optional when update and persistence behavior is meant

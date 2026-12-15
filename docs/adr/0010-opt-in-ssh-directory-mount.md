@@ -5,10 +5,10 @@ Status: Accepted
 ## Context
 
 When no SSH agent socket was available, the Bash adapter mounted the host's
-entire `~/.ssh` directory read-only into the Box. The native PowerShell adapter
+entire `~/.ssh` directory read-only into squarebox. The native PowerShell adapter
 never forwards an agent and always mounted `%USERPROFILE%\.ssh` when present.
 That directory normally contains private keys. AI assistants can run unattended
-inside the Box (the `*-yolo` aliases), so any Box process could read those keys
+inside squarebox (the `*-yolo` aliases), so any container process could read those keys
 without the operator having chosen that exposure.
 
 The choice must survive rebuilds like other lifecycle settings, so it belongs
@@ -49,7 +49,7 @@ both formats in all four adapters.
 ## Consequences
 
 Existing installs that relied on the implicit fallback lose `~/.ssh` inside the
-Box on their next rebuild until they start an agent or opt in. The release notes
+container on their next rebuild until they start an agent or opt in. The release notes
 document this as a behavior change.
 
 An older adapter cannot read `FORMAT=2` state and fails closed, so going back to

@@ -64,7 +64,7 @@ function Invoke-InstallRollback {
 				if ($LASTEXITCODE -eq 0) { $script:OldContainerRenamed = $false }
 				else {
 					Write-Warning "Rollback could not restore '$($script:RollbackName)' to '$ContainerName'."
-					Write-Warning "Recovery: inspect '$($script:CandidateName)' and '$($script:RollbackName)', then restore the rollback Box to '$ContainerName'."
+					Write-Warning "Recovery: inspect '$($script:CandidateName)' and '$($script:RollbackName)', then restore the rollback container to '$ContainerName'."
 				}
 			}
             if ($script:ContainerCreated) {
@@ -224,8 +224,8 @@ function Test-PathWithin([string]$Child, [string]$Parent) {
     if ([string]::Equals($c, $p, $comparison)) { return $true }
     return $c.StartsWith($p + [IO.Path]::DirectorySeparatorChar, $comparison) -or $c.StartsWith($p + '/', $comparison)
 }
-# Returns why a Workspace would let Box processes change host-executed files,
-# or $null when it is safe. The Workspace is read-write to every Box process.
+# Returns why a Workspace would let container processes change host-executed files,
+# or $null when it is safe. The Workspace is read-write to every container process.
 function Get-UnsafeWorkspaceReason([string]$Path) {
     $workspace = Resolve-HostPath $Path
     $install = Resolve-HostPath $InstallDir
@@ -423,7 +423,7 @@ if (-not $PSBoundParameters.ContainsKey('Build') -and $State -and $State.BUILD -
 if ($env:SQUAREBOX_EDGE -eq '1') { $Edge = $true }
 if ($env:SQUAREBOX_BUILD -eq '1') { $Build = $true }
 if ($Edge) { $Build = $true }
-# Mounting .ssh exposes private keys to every Box process, including unattended
+# Mounting .ssh exposes private keys to every container process, including unattended
 # AI agents, so it is an explicit opt-in recorded for rebuilds.
 if (-not $PSBoundParameters.ContainsKey('MountSsh')) {
     if ($env:SQUAREBOX_MOUNT_SSH) {
@@ -466,7 +466,7 @@ if ((Test-SamePath $WorkspaceDir ([IO.Path]::GetPathRoot($WorkspaceDir))) -or (T
 }
 $workspaceReason = Get-UnsafeWorkspaceReason $WorkspaceDir
 if ($workspaceReason) {
-    Abort "Unsafe Workspace path '$WorkspaceDir': $workspaceReason. Box processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Choose a dedicated project directory."
+    Abort "Unsafe Workspace path '$WorkspaceDir': $workspaceReason. Container processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Choose a dedicated project directory."
 }
 if (-not (Test-SamePath $GitConfigDir ([IO.Path]::Combine($InstallDir, '.squarebox', 'identity', 'git')))) { Abort 'Private Git identity path escaped managed state.' }
 if ($HomeVolume -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' -or $ContainerName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$' -or
@@ -684,7 +684,7 @@ if ($LASTEXITCODE -eq 0) {
 $HadContainer = $LASTEXITCODE -eq 0
 if ($HadContainer) {
     $owner = Get-ResourceOwner container $ContainerName
-    if ($owner -cne $InstallId -and -not (-not $owner -and $Adopt)) { Abort "Box '$ContainerName' is not owned by this Install identity." }
+    if ($owner -cne $InstallId -and -not (-not $owner -and $Adopt)) { Abort "Container '$ContainerName' is not owned by this Install identity." }
 }
 $suffix = ($InstallId -replace '[^A-Za-z0-9_.-]', '-').Substring(0, [Math]::Min(12, $InstallId.Length))
 $prefix = $ContainerName.Substring(0, [Math]::Min(96, $ContainerName.Length))
@@ -692,7 +692,7 @@ $script:CandidateName = "$prefix-candidate-$suffix"
 $script:RollbackName = "$prefix-rollback-$suffix"
 foreach ($transactionName in @($script:CandidateName, $script:RollbackName)) {
     & $Runtime container inspect $transactionName 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) { Abort "Lifecycle transaction Box '$transactionName' already exists; inspect and remove or rename it before retrying." }
+    if ($LASTEXITCODE -eq 0) { Abort "Lifecycle transaction container '$transactionName' already exists; inspect and remove or rename it before retrying." }
 }
 $script:ManagedBackupDir = Join-Path ([IO.Path]::GetTempPath()) "squarebox-managed-$([guid]::NewGuid().ToString('N'))"
 [IO.Directory]::CreateDirectory($script:ManagedBackupDir) | Out-Null
@@ -938,9 +938,9 @@ $EffectiveMemoryLimit = ''
 if ($MemoryLimit -ceq 'auto') {
     $memoryBytes = Get-RuntimeResource '.MemTotal' '.Host.MemTotal'
     if ($null -eq $memoryBytes -or $memoryBytes -lt 1073741824) {
-        Write-Host 'Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one).'
+        Write-Host 'Note: could not measure runtime memory; squarebox has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one).'
     } elseif (Test-LimitControllerMissing 'memory') {
-        Write-Host "Note: the $Runtime runtime cannot apply a memory limit (no usable memory cgroup controller); the Box has no memory limit."
+        Write-Host "Note: the $Runtime runtime cannot apply a memory limit (no usable memory cgroup controller); squarebox has no memory limit."
     } else {
         $EffectiveMemoryLimit = "$([long][Math]::Floor($memoryBytes * 3 / 4 / 1048576))m"
     }
@@ -949,10 +949,10 @@ $EffectiveCpuLimit = ''
 if ($CpuLimit -ceq 'auto') {
     $cpuCount = Get-RuntimeResource '.NCPU' '.Host.CPUs'
     if ($null -eq $cpuCount) {
-        Write-Host 'Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one).'
+        Write-Host 'Note: could not count runtime CPUs; squarebox has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one).'
     } elseif ($cpuCount -ge 2) {
         if (Test-LimitControllerMissing 'cpu') {
-            Write-Host "Note: the $Runtime runtime cannot apply a CPU limit (no usable cpu cgroup controller); the Box has no CPU limit."
+            Write-Host "Note: the $Runtime runtime cannot apply a CPU limit (no usable cpu cgroup controller); squarebox has no CPU limit."
         } else { $EffectiveCpuLimit = "$($cpuCount - 1)" }
     }
 } elseif ($CpuLimit -cne '0') { $EffectiveCpuLimit = $CpuLimit }
@@ -980,12 +980,12 @@ if ((Test-Path $SshDir) -and $MountSsh) {
     Write-Host 'Note: mounting .ssh read-only (SSH directory opt-in is on).'
     $RuntimeVolumes += @('-v', "${SshDir}:/home/dev/.ssh$ReadOnlyBindSuffix")
 } elseif (Test-Path $SshDir) {
-    Write-Host 'Note: .ssh is not mounted into the Box. Rebuild with -MountSsh or SQUAREBOX_MOUNT_SSH=1 to mount it (including private keys) read-only, or use the Git Bash adapter for SSH agent forwarding.'
+    Write-Host 'Note: .ssh is not mounted into squarebox. Rebuild with -MountSsh or SQUAREBOX_MOUNT_SSH=1 to mount it (including private keys) read-only, or use the Git Bash adapter for SSH agent forwarding.'
 }
 
-Write-Host 'Creating Candidate Box...'
+Write-Host 'Creating Candidate container...'
 & $Runtime create -it --name $script:CandidateName @RuntimeOptions @RuntimeVolumes $ImageAlias | Out-Null
-if ($LASTEXITCODE -ne 0) { Abort "Unable to create Candidate Box '$($script:CandidateName)'." }
+if ($LASTEXITCODE -ne 0) { Abort "Unable to create Candidate container '$($script:CandidateName)'." }
 $script:ContainerCreated = $true
 Invoke-FailureInjection 'candidate-create'
 
@@ -1138,35 +1138,35 @@ Add-SquareboxProfileBlock $ProfilePath $profileBlock
 Write-Host "Installed shell integration -> $ProfilePath"
 Invoke-FailureInjection 'host-profile'
 
-Write-Host 'Validating Candidate Box...'
+Write-Host 'Validating Candidate container...'
 & $Runtime start $script:CandidateName | Out-Null
-if ($LASTEXITCODE -ne 0) { Abort 'Unable to start the Candidate Box.' }
+if ($LASTEXITCODE -ne 0) { Abort 'Unable to start the Candidate container.' }
 $candidateRunning = (& $Runtime inspect -f '{{.State.Running}}' $script:CandidateName 2>$null)
-if ($LASTEXITCODE -ne 0 -or -not $candidateRunning -or $candidateRunning.Trim() -cne 'true') { Abort 'Candidate Box exited during validation.' }
+if ($LASTEXITCODE -ne 0 -or -not $candidateRunning -or $candidateRunning.Trim() -cne 'true') { Abort 'Candidate container exited during validation.' }
 Invoke-FailureInjection 'candidate-start'
 
 if ($SeedSections.Count -gt 0) {
-    Write-Host "Provisioning requested Selection on the Candidate Box ($($SeedSections -join ', '))..."
+    Write-Host "Provisioning requested Selection on the Candidate container ($($SeedSections -join ', '))..."
     & $Runtime exec -u dev -e HOME=/home/dev $script:CandidateName /usr/local/lib/squarebox/setup.sh --rerun @SeedSections
     $provisionExit = $LASTEXITCODE
     if ($provisionExit -ne 0) {
 		& $Runtime stop $script:CandidateName 2>$null | Out-Null
-        Abort 'Requested provisioning failed; the prior Box remains available.'
+        Abort 'Requested provisioning failed; the prior container remains available.'
     }
     Invoke-FailureInjection 'provision'
 }
 & $Runtime stop $script:CandidateName | Out-Null
-if ($LASTEXITCODE -ne 0) { Abort 'Unable to stop the validated Candidate Box.' }
+if ($LASTEXITCODE -ne 0) { Abort 'Unable to stop the validated Candidate container.' }
 
 if ($HadContainer) {
-    Write-Host 'Promoting Candidate Box...'
+    Write-Host 'Promoting Candidate container...'
     & $Runtime rename $ContainerName $script:RollbackName
-    if ($LASTEXITCODE -ne 0) { Abort 'Unable to preserve the prior Box for rollback.' }
+    if ($LASTEXITCODE -ne 0) { Abort 'Unable to preserve the prior container for rollback.' }
     $script:OldContainerRenamed = $true
     Invoke-FailureInjection 'old-box-preserved'
 }
 & $Runtime rename $script:CandidateName $ContainerName
-if ($LASTEXITCODE -ne 0) { Abort 'Unable to promote the Candidate Box.' }
+if ($LASTEXITCODE -ne 0) { Abort 'Unable to promote the Candidate container.' }
 $script:CandidatePromoted = $true
 Invoke-FailureInjection 'candidate-promoted'
 Invoke-FailureInjection 'state-publish'
@@ -1175,7 +1175,7 @@ $script:StatePublished = $true
 $script:RollbackArmed = $false
 if ($HadContainer) {
     & $Runtime rm -f $script:RollbackName | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Committed successfully; remove stale prior Box with: $Runtime rm -f '$($script:RollbackName)'" }
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Committed successfully; remove stale prior container with: $Runtime rm -f '$($script:RollbackName)'" }
 }
 foreach ($profileBackup in $script:ProfileBackups) {
     if (Test-Path -LiteralPath $profileBackup.Backup) { Remove-Item -Force -LiteralPath $profileBackup.Backup }
@@ -1187,5 +1187,5 @@ if ([Console]::IsInputRedirected) {
     Write-Host "Install complete. Start a new PowerShell session, then run 'squarebox'."
 } else {
     & $Runtime start -ai $ContainerName
-    if ($LASTEXITCODE -ne 0) { Abort 'Managed Box failed to start.' }
+    if ($LASTEXITCODE -ne 0) { Abort 'Managed container failed to start.' }
 }

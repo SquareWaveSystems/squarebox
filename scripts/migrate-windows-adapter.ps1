@@ -166,7 +166,7 @@ if ((Test-Path -LiteralPath $GitBashInit -PathType Leaf) -and
 
 if (-not (Get-Command $State.RUNTIME -ErrorAction SilentlyContinue)) { Fail "runtime '$($State.RUNTIME)' is unavailable" }
 $owner = (& $State.RUNTIME inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' $State.CONTAINER_NAME 2>$null)
-if ($LASTEXITCODE -ne 0 -or -not $owner -or $owner.Trim() -cne $State.INSTALL_ID) { Fail 'Box ownership check failed' }
+if ($LASTEXITCODE -ne 0 -or -not $owner -or $owner.Trim() -cne $State.INSTALL_ID) { Fail 'Container ownership check failed' }
 $volumeOwner = (& $State.RUNTIME volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' $State.HOME_VOLUME 2>$null)
 if ($LASTEXITCODE -ne 0) { Fail 'Managed-home ownership check failed' }
 if ($volumeOwner) { $volumeOwner = $volumeOwner.Trim() }

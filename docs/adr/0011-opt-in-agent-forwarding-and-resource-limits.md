@@ -1,20 +1,20 @@
-# ADR 0011: Make SSH agent forwarding opt-in and bound Box resources
+# ADR 0011: Make SSH agent forwarding opt-in and bound container resources
 
 Status: Accepted
 
 ## Context
 
 ADR 0010 stopped mounting `~/.ssh` by default because unattended AI agents run
-inside the Box. It left agent forwarding on by default: whenever
+inside squarebox. It left agent forwarding on by default: whenever
 `SSH_AUTH_SOCK` named a socket, the Bash adapter forwarded it. A forwarded
-agent never exposes key files, but any Box process can ask it to sign with
+agent never exposes key files, but any container process can ask it to sign with
 every loaded key, so an agent or a prompt injection could push to any
 repository or log in to any host those keys reach. Pi has no approval gate at
-all, and the other assistants have `*-yolo` aliases, so the Box boundary is the
+all, and the other assistants have `*-yolo` aliases, so the container boundary is the
 only control.
 
-The Box was also bounded only by `--pids-limit=4096`. A runaway build or agent
-could consume all host memory or CPU, which matters most when the Box runs
+Squarebox was also bounded only by `--pids-limit=4096`. A runaway build or agent
+could consume all host memory or CPU, which matters most when squarebox runs
 beside other services on a shared server or NAS.
 
 Both choices must survive rebuilds, so they belong in the Install identity.
@@ -92,10 +92,10 @@ all four adapters.
 ## Consequences
 
 An existing Bash or Git Bash install that relied on implicit forwarding loses
-the agent inside the Box on its next rebuild until the operator opts in. The
+the agent inside squarebox on its next rebuild until the operator opts in. The
 release notes and install output describe this behavior change.
 
-Existing Boxes gain memory and CPU limits when they are next recreated. A
+Existing containers gain memory and CPU limits when they are next recreated. A
 workload that needs more than the auto share must set an explicit value or
 `0`.
 

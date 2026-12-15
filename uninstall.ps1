@@ -231,8 +231,8 @@ $ContainerOwned = $false; $ImageOwned = $false; $VolumeOwned = $false
 if ($LASTEXITCODE -eq 0) {
     $owner = Get-ResourceOwner container $ContainerName
     if ($State) {
-        if ($owner -cne $InstallId) { Abort "Box '$ContainerName' is not owned by this Install identity." }
-    } elseif ($owner) { Abort 'Legacy Box is labeled for another Install identity.' }
+        if ($owner -cne $InstallId) { Abort "Container '$ContainerName' is not owned by this Install identity." }
+    } elseif ($owner) { Abort 'Legacy container is labeled for another Install identity.' }
     $ContainerOwned = $true
 }
 & $Runtime image inspect $ImageAlias 2>$null | Out-Null
@@ -313,7 +313,7 @@ Write-Host "Install dir:      $InstallDir"
 Write-Host ''
 Write-Host 'Will remove:'
 $Anything = $false
-if ($ContainerOwned) { Write-Host "  - Managed Box: $ContainerName"; $Anything = $true }
+if ($ContainerOwned) { Write-Host "  - Managed container: $ContainerName"; $Anything = $true }
 if ($ImageOwned) { Write-Host "  - Recorded image alias: $ImageAlias"; $Anything = $true }
 if ($HasProfile) { Write-Host "  - PowerShell adapter(s): $($ProfilePaths -join ', ')"; $Anything = $true }
 if ($Purge -and (Test-Path $InstallDir)) { Write-Host "  - Recorded install directory: $InstallDir"; $Anything = $true }
@@ -351,13 +351,13 @@ if ($Purge) { Assert-PurgeCheckout }
 Set-Location $UserHome
 if ($ContainerOwned) {
     & $Runtime container inspect $ContainerName 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) { Abort "Box '$ContainerName' changed after confirmation; refusing removal." }
+    if ($LASTEXITCODE -ne 0) { Abort "Container '$ContainerName' changed after confirmation; refusing removal." }
     $owner = Get-ResourceOwner container $ContainerName
     if (($State -and $owner -cne $InstallId) -or (-not $State -and $owner)) {
-        Abort "Box '$ContainerName' changed ownership after confirmation."
+        Abort "Container '$ContainerName' changed ownership after confirmation."
     }
     & $Runtime rm -f $ContainerName | Out-Null
-    if ($LASTEXITCODE -ne 0) { Abort "Failed to remove managed Box '$ContainerName'." }
+    if ($LASTEXITCODE -ne 0) { Abort "Failed to remove managed container '$ContainerName'." }
 }
 if ($ImageOwned) {
     & $Runtime image inspect $ImageAlias 2>$null | Out-Null
@@ -368,7 +368,7 @@ if ($ImageOwned) {
         if ($LASTEXITCODE -ne 0) { Abort "Image alias '$ImageAlias' is still in use or could not be removed." }
     }
     # Published refs identify shared Candidate cache, not a resource owned by
-    # this Install identity. Another Box may still depend on the same digest.
+    # this Install identity. Another container may still depend on the same digest.
     if ($SharedImageRef) { Write-Host "Retaining shared Candidate image ref $ImageRef." }
 }
 if ($HasProfile) {

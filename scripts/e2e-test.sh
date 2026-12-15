@@ -246,9 +246,9 @@ suite_setup_editors() {
 	# Its own exit status is Evidence: already-present binaries cannot hide a
 	# failed update.
 	if /usr/local/lib/squarebox/setup.sh </dev/null; then
-		tap_ok "setup.box-tier Selected Box-tier setup completes with production capabilities and the read-only timezone mount"
+		tap_ok "setup.box-tier Selected container-tier setup completes with production capabilities and the read-only timezone mount"
 	else
-		tap_fail "setup.box-tier Selected Box-tier setup completes with production capabilities and the read-only timezone mount"
+		tap_fail "setup.box-tier Selected container-tier setup completes with production capabilities and the read-only timezone mount"
 	fi
 
 	# Activate mise so SDK shims are visible in this session, and add
@@ -396,7 +396,7 @@ suite_devcontainer() {
 		jq -r '.workspaceFolder' "$dc"
 	run_test_grep "8.3b workspaceMount targets /workspace" "target=/workspace" \
 		jq -r '.workspaceMount' "$dc"
-	run_test "8.3c Managed home uses one rebuild-stable per-Box volume" \
+	run_test "8.3c Managed home uses one rebuild-stable per-container volume" \
 		jq -e '[.mounts[]? | select(
 			.source == "squarebox-home-${devcontainerId}" and
 			.target == "/home/dev" and

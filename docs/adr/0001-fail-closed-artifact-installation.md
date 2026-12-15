@@ -31,6 +31,6 @@ Yazi, Helix, or Neovim companion outputs are repairable state, not â€œcurrent.â€
 Runtime image-tier updates are applyable only when the Candidate manifest's
 exact artifact checksum equals GitHub's digest for the resolved release asset.
 A newer upstream release that is not authorized by that manifest requires a
-new Candidate and Box rebuild; it is not advertised as an in-place update.
+new Candidate and container rebuild; it is not advertised as an in-place update.
 `dpkg` is also outside this rollback guarantee because package maintainer
 scripts and the package database can mutate before `dpkg` reports failure.

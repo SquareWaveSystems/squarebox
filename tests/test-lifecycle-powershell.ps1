@@ -30,7 +30,7 @@ foreach ($name in @('install.ps1', 'uninstall.ps1', 'scripts/migrate-windows-ada
 
 $migration = [IO.File]::ReadAllText((Join-Path $Root 'scripts/migrate-windows-adapter.ps1'))
 Assert-True ($migration.Contains("[ValidateSet('PowerShell', 'GitBash')]")) 'migration command has no closed target set'
-Assert-True ($migration.Contains('Box ownership check failed') -and $migration.Contains('Managed-home ownership check failed')) 'migration skips runtime ownership checks'
+Assert-True ($migration.Contains('Container ownership check failed') -and $migration.Contains('Managed-home ownership check failed')) 'migration skips runtime ownership checks'
 Assert-True ($migration.Contains('[IO.File]::Move($temp, $Path, $true)')) 'migration does not publish state/profile files atomically'
 Assert-True (-not ($migration -match 'Invoke-Expression|\biex\b')) 'migration evaluates Install identity data'
 
@@ -56,7 +56,7 @@ $install = [IO.File]::ReadAllText((Join-Path $Root 'install.ps1'))
 $uninstall = [IO.File]::ReadAllText((Join-Path $Root 'uninstall.ps1'))
 Assert-True ($install.Contains('--userns=keep-id:uid=1000,gid=1000')) 'rootless Podman does not map host identity to dev'
 Assert-True ($install.Contains("'--security-opt', 'label=disable'")) 'Podman does not disable private SELinux relabeling'
-Assert-True ($install.Contains("'--pids-limit=4096'")) 'installer does not bound Box PID exhaustion'
+Assert-True ($install.Contains("'--pids-limit=4096'")) 'installer does not bound container PID exhaustion'
 # Host .ssh (private keys) is an explicit, persisted opt-in on the native adapter.
 Assert-True ($install.Contains('[switch]$MountSsh')) 'installer has no -MountSsh opt-in switch'
 Assert-True ($install.Contains("`$env:SQUAREBOX_MOUNT_SSH -cnotin @('0', '1')")) 'installer does not validate SQUAREBOX_MOUNT_SSH'
@@ -83,9 +83,9 @@ Assert-True (-not (($install + $uninstall) -match '\$owner(?:\.Trim\(\))?\s+-ne\
 Assert-True ($install.Contains('Unable to verify ownership label')) 'installer does not fail closed on label inspection'
 Assert-True ($uninstall.Contains('changed ownership after confirmation')) 'uninstaller does not revalidate ownership after planning'
 Assert-True ($install.Contains('$script:RollbackArmed')) 'installer has no pre-state rollback transaction'
-Assert-True ($install.Contains('$script:CandidateName')) 'installer has no temporary Candidate Box identity'
-Assert-True ($install.Contains('& $Runtime rename $ContainerName $script:RollbackName')) 'installer does not preserve the prior Box before promotion'
-Assert-True ($install.Contains('& $Runtime rename $script:CandidateName $ContainerName')) 'installer does not promote the Candidate Box by rename'
+Assert-True ($install.Contains('$script:CandidateName')) 'installer has no temporary Candidate container identity'
+Assert-True ($install.Contains('& $Runtime rename $ContainerName $script:RollbackName')) 'installer does not preserve the prior container before promotion'
+Assert-True ($install.Contains('& $Runtime rename $script:CandidateName $ContainerName')) 'installer does not promote the Candidate container by rename'
 foreach ($boundary in @('checkout', 'image-alias', 'managed-home-create', 'managed-config', 'candidate-create', 'host-profile', 'candidate-start', 'provision', 'old-box-preserved', 'candidate-promoted', 'state-publish')) {
     Assert-True ($install.Contains("Invoke-FailureInjection '$boundary'")) "installer lacks deterministic failure boundary '$boundary'"
 }
@@ -100,7 +100,7 @@ Assert-True ($install.Contains('$SelectionStateFiles') -and $install.Contains('S
 
 # Execute the native rollback implementation against an in-memory runtime. This
 # complements source-contract assertions by proving both rename phases restore
-# the canonical Box and remove the Candidate without requiring Docker on CI.
+# the canonical container and remove the Candidate without requiring Docker on CI.
 foreach ($functionName in @('Invoke-InstallRollback', 'Invoke-FailureInjection')) {
     $definition = $installAst.Find({
         param($node)
@@ -158,7 +158,7 @@ foreach ($phase in @('candidate-created', 'old-preserved', 'candidate-promoted')
     }
     $script:RollbackArmed = $true; $script:RollbackInProgress = $false
     Invoke-InstallRollback
-    Assert-True ($script:RuntimeBoxes.ContainsKey($ContainerName)) "rollback phase '$phase' lost canonical custom Box"
+    Assert-True ($script:RuntimeBoxes.ContainsKey($ContainerName)) "rollback phase '$phase' lost canonical custom container"
     Assert-True ($script:RuntimeBoxes[$ContainerName] -ceq $InstallId) "rollback phase '$phase' changed canonical ownership"
     Assert-True (-not $script:RuntimeBoxes.ContainsKey($script:CandidateName)) "rollback phase '$phase' retained Candidate"
     Assert-True (-not $script:RuntimeBoxes.ContainsKey($script:RollbackName)) "rollback phase '$phase' retained rollback name"
@@ -243,7 +243,7 @@ try {
     Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The Workspace is read-write to every Box process, so it must not contain the
+# The Workspace is read-write to every container process, so it must not contain the
 # install directory, home, PowerShell profile, or hidden configuration.
 $guardRoot = Join-Path ([IO.Path]::GetTempPath()) "squarebox-workspace-guard-$([guid]::NewGuid().ToString('N'))"
 try {
@@ -312,7 +312,7 @@ try {
 
 # Execute both migration directions with native Windows paths, isolated profile
 # files, and a mock runtime. State and profiles must be accepted after each
-# conversion without touching a real Box or the runner's user profiles.
+# conversion without touching a real container or the runner's user profiles.
 $migrationRoot = Join-Path ([IO.Path]::GetTempPath()) "squarebox-migration-test-$([guid]::NewGuid().ToString('N'))"
 $migrationHome = Join-Path $migrationRoot 'Üser Home'
 $migrationInstall = Join-Path $migrationHome 'Squarebox Space'

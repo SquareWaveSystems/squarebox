@@ -21,11 +21,11 @@ Squarebox uses a single repository context in `CONTEXT.md`, with decisions in `d
 Read `CONTEXT.md` before changing behavior. The important state split is:
 
 - **Workspace**: host project tree mounted at `/workspace`.
-- **Managed home**: named volume mounted at `/home/dev`; survives Box replacement.
-- **Box filesystem**: disposable image/container state; selected Box-tier packages
+- **Managed home**: named volume mounted at `/home/dev`; survives container replacement.
+- **Container filesystem**: disposable image/container state; selected container-tier packages
   must be reconciled after replacement.
 - **Selection**: desired optional tools under `/workspace/.squarebox`.
-- **Observed state**: binaries/configuration actually usable in the current Box.
+- **Observed state**: binaries/configuration actually usable in the current container.
 - **Install identity**: `<SQUAREBOX_DIR>/.squarebox/install-state`, recording
   runtime, paths, resource ownership, source revision, and image identity.
   Release pulls use an immutable digest; source builds use a local image ID/ref.
@@ -79,7 +79,7 @@ PowerShell and Git Bash path/profile values are adapter-native; only the creatin
 adapter may consume that state. Pre-v1.1 installs need explicit adoption; an
 adopted unlabeled volume also needs force before purge.
 
-The Workspace is read-write to every Box process, including unattended agents.
+The Workspace is read-write to every container process, including unattended agents.
 Both installers refuse a Workspace that resolves to, contains, or overlaps host
 files the host executes (home, install directory, hidden home configuration,
 PowerShell profile, system directories). Keep that guard when changing path
@@ -96,7 +96,7 @@ which matches Selection state and setup assumptions.
 
 `setup.sh` supports interactive full/section reruns, saved noninteractive
 Selections, and `--reconcile-box` for entrypoint repair. A persistent
-setup-complete marker is not proof that Box-tier packages exist.
+setup-complete marker is not proof that container-tier packages exist.
 
 Key rules:
 
@@ -156,7 +156,7 @@ Bash-only contract.
 
 ## Security posture
 
-The Box is not a hostile-code sandbox. Passwordless `dpkg`/`install` and related
+Squarebox is not a hostile-code sandbox. Passwordless `dpkg`/`install` and related
 package operations provide effective container-root authority. Document them as
 operational controls, not a security barrier. See `SECURITY.md` for mount,
 artifact, signing, and reporting details.
@@ -164,7 +164,7 @@ artifact, signing, and reporting details.
 ## Windows and Podman
 
 PowerShell 7 is the supported native Windows adapter. Use
-CurrentUserAllHosts-compatible integration and validate the final Box start.
+CurrentUserAllHosts-compatible integration and validate the final container start.
 It does not forward `SSH_AUTH_SOCK` and mounts the native user's `.ssh`
 directory read-only only on explicit opt-in (`-MountSsh` or
 `SQUAREBOX_MOUNT_SSH=1`, persisted as `MOUNT_SSH`). Both adapters default to no

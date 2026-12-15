@@ -283,7 +283,7 @@ resource_owner() {
 	case "$kind" in
 		container)
 			if ! value="$(rt_cmd inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "$name" 2>/dev/null)"; then
-				echo "Error: unable to verify ownership label for Box '$name'." >&2; return 1
+				echo "Error: unable to verify ownership label for container '$name'." >&2; return 1
 			fi ;;
 		volume)
 			if ! value="$(rt_cmd volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$name" 2>/dev/null)"; then
@@ -301,9 +301,9 @@ container_owned=0; image_owned=0; volume_owned=0
 if rt_cmd container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
 	_owner="$(resource_owner container "$CONTAINER_NAME")"
 	if [ "$HAD_STATE" = 1 ]; then
-		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: Box '$CONTAINER_NAME' is not owned by this Install identity." >&2; exit 1; }
+		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: container '$CONTAINER_NAME' is not owned by this Install identity." >&2; exit 1; }
 	else
-		[ -z "$_owner" ] || { echo "Error: legacy Box is labeled for another identity." >&2; exit 1; }
+		[ -z "$_owner" ] || { echo "Error: legacy container is labeled for another identity." >&2; exit 1; }
 	fi
 	container_owned=1
 fi
@@ -406,7 +406,7 @@ echo "Install dir:      $INSTALL_DIR"
 echo ""
 echo "Will remove:"
 anything=0
-[ "$container_owned" = 1 ] && { echo "  - Managed Box: $CONTAINER_NAME"; anything=1; }
+[ "$container_owned" = 1 ] && { echo "  - Managed container: $CONTAINER_NAME"; anything=1; }
 [ "$image_owned" = 1 ] && { echo "  - Recorded image alias: $IMAGE_ALIAS"; anything=1; }
 [ "$has_shell_init" = 1 ] && { echo "  - Shell adapter: $SHELL_INIT"; anything=1; }
 for _rc in "${rc_files[@]}"; do echo "  - Shell sentinel: $_rc"; anything=1; done
@@ -456,14 +456,14 @@ fi
 
 cd /
 if [ "$container_owned" = 1 ]; then
-	echo "Removing managed Box..."
+	echo "Removing managed container..."
 	rt_cmd container inspect "$CONTAINER_NAME" >/dev/null 2>&1 \
-		|| { echo "Error: Box '$CONTAINER_NAME' changed after confirmation; refusing removal." >&2; exit 1; }
+		|| { echo "Error: container '$CONTAINER_NAME' changed after confirmation; refusing removal." >&2; exit 1; }
 	_owner="$(resource_owner container "$CONTAINER_NAME")"
 	if [ "$HAD_STATE" = 1 ]; then
-		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: Box '$CONTAINER_NAME' changed ownership after confirmation." >&2; exit 1; }
+		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: container '$CONTAINER_NAME' changed ownership after confirmation." >&2; exit 1; }
 	else
-		[ -z "$_owner" ] || { echo "Error: legacy Box changed ownership after confirmation." >&2; exit 1; }
+		[ -z "$_owner" ] || { echo "Error: legacy container changed ownership after confirmation." >&2; exit 1; }
 	fi
 	rt_cmd rm -f "$CONTAINER_NAME" >/dev/null || { echo "Error: failed to remove $CONTAINER_NAME." >&2; exit 1; }
 fi
@@ -480,7 +480,7 @@ if [ "$image_owned" = 1 ]; then
 		}
 	fi
 	# Published refs identify shared Candidate cache, not a resource owned by
-	# this Install identity. Another Box may still depend on the same digest.
+	# this Install identity. Another container may still depend on the same digest.
 	if [ "$HAD_STATE" = 1 ] && [ "$BUILD" = 0 ] && [ -n "$IMAGE_REF" ] && [ "$IMAGE_REF" != "$IMAGE_ALIAS" ]; then
 		echo "Retaining shared Candidate image ref $IMAGE_REF."
 	fi

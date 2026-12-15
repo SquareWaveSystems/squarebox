@@ -7,22 +7,22 @@
 - `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
   installed from Superlogical's signed APT repository through a private APT
   configuration with a pinned signing-key fingerprint, and the vendor
-  repository is never added to the Box's system sources. The package is held so
+  repository is never added to squarebox's system sources. The package is held so
   `apt upgrade` cannot swap in the archive's unrelated `rex`, and a vendor
-  outage never stops a Box from starting. It is started with the Box and is
+  outage never stops a container from starting. It is started with squarebox and is
   socket-only unless you opt in to serving it over Tailscale (ADR 0012).
 - Rex tailnet device name: the first line of `~/.squarebox-rex-tailscale`, if
-  any, is passed as `--tailscale-hostname` at every Box start, so a Box can
+  any, is passed as `--tailscale-hostname` at every container start, so a container can
   join the tailnet under a name that says where it runs instead of reverting
   to `rex` (which Tailscale then suffixes as `rex-1`, `rex-2` when there are
   several). Re-running setup no longer empties the marker.
 - `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
   personal Bash aliases, functions, and exports survive dotfile refreshes and
-  Box replacement.
+  container replacement.
 - Explicit, transactional conversion between native PowerShell and Git Bash
-  lifecycle adapters without changing the Box, image, Workspace, or Managed home.
-- Recoverable Box replacement: handled late failures restore the prior runnable
-  Box and its recorded Install identity.
+  lifecycle adapters without changing squarebox, image, Workspace, or Managed home.
+- Recoverable container replacement: handled late failures restore the prior runnable
+  container and its recorded Install identity.
 - A mechanically verified, shared Install identity schema contract for the Bash
   and PowerShell adapters.
 - Trust-explicit `*-yolo` aliases for installed AI assistants.
@@ -39,14 +39,17 @@
 
 ### Changed
 
+- Docs and installer messages no longer call the environment "the Box": they
+  say squarebox for the whole environment and container for the replaceable
+  runtime container (container replacement, container-tier packages).
 - Herdr uses terminal-safe direct shortcuts while retaining `F12` as a
   compatibility prefix.
 - The selected default shell is exported consistently to child processes.
-- Lifecycle adapters and Compose bound the Box to 4096 PIDs
-  (`--pids-limit=4096` / `pids_limit`), so a runaway Box process cannot
+- Lifecycle adapters and Compose bound squarebox to 4096 PIDs
+  (`--pids-limit=4096` / `pids_limit`), so a runaway container process cannot
   exhaust the host process table.
 - **Security:** the host `~/.ssh` directory (private keys) is no longer mounted
-  into the Box by default; SSH agent forwarding is unchanged. Opt in with
+  into squarebox by default; SSH agent forwarding is unchanged. Opt in with
   `SQUAREBOX_MOUNT_SSH=1` (or `-MountSsh` on PowerShell). The choice is
   recorded in a new `FORMAT=2` Install identity; `FORMAT=1` state loads as
   opted out. Releases before v1.3 cannot read `FORMAT=2` state (ADR 0010).
@@ -56,7 +59,7 @@
   Install identity; `FORMAT=1` and `FORMAT=2` state load with forwarding off
   (ADR 0011). On Bash and Git Bash an older `MOUNT_SSH=1`, which applied only
   without an agent, is turned off with a note until confirmed again.
-- **Security:** the lifecycle adapters bound Box memory and CPU
+- **Security:** the lifecycle adapters bound container memory and CPU
   (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`, default `auto`), and
   Compose defaults to an 8 GB memory limit. `auto` skips a limit the runtime
   cannot apply.
@@ -65,7 +68,7 @@
   the install directory, sits in a hidden home or system directory (including
   Windows, Program Files and ProgramData), or (on Windows) overlaps AppData or
   your PowerShell profile directory, after resolving symlinks and ignoring case
-  on Windows and macOS. These would let Box processes change files the host
+  on Windows and macOS. These would let container processes change files the host
   executes.
 - SECURITY.md documents running unattended AI agents: host-side Git hooks in
   the Workspace, scoped credentials, and server deployment.

@@ -8,7 +8,7 @@ different jobs. Some give you a consistent, tool-rich environment. Others limit
 what an agent can touch. A few do both. This page compares them on the
 properties that matter when you let AI assistants run code.
 
-Squarebox is a portable development Box. It is not a hostile-code sandbox (see
+Squarebox is a portable development container. It is not a hostile-code sandbox (see
 [SECURITY.md](../SECURITY.md#container-authority-and-isolation)).
 
 ## At a glance
@@ -35,7 +35,7 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
   boundary:** use Docker Sandboxes or OpenShell, or confine individual commands
   with `srt`. Squarebox's `*-yolo` aliases don't give you this today.
 - **You want several agents working in parallel without conflicts:** use Git
-  worktrees inside one Box, or Docker Sandboxes' `--clone` mode. Container Use
+  worktrees inside one container, or Docker Sandboxes' `--clone` mode. Container Use
   did this but is archived.
 - **You are building a product that runs model-generated code:** use a hosted
   sandbox API.
@@ -48,10 +48,10 @@ Squarebox is a portable development Box. It is not a hostile-code sandbox (see
   persistent Managed home and runs on Docker, Podman, Compose, Dev Containers,
   and Codespaces.
 - Unlike Docker Sandboxes and OpenShell, it doesn't yet enforce network egress
-  or keep credentials out of the Box. [ADR 0013](adr/0013-opt-in-egress-allowlist.md)
+  or keep credentials out of squarebox. [ADR 0013](adr/0013-opt-in-egress-allowlist.md)
   proposes host-level egress filtering. It deliberately does not include TLS
   interception or credential injection.
-- Unlike `srt`, it doesn't confine individual processes. Everything in the Box
+- Unlike `srt`, it doesn't confine individual processes. Everything in squarebox
   shares the same access.
 - Unlike hosted sandboxes, it runs on your own machine or server, and your
   state stays in your own volume.

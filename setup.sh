@@ -205,7 +205,7 @@ run_with_spinner() {
 	fi
 }
 
-# Install Ubuntu Box-tier packages with an explicit, non-interactive sudo
+# Install Ubuntu container-tier packages with an explicit, non-interactive sudo
 # contract. Build-only third-party sources are removed by the Dockerfile, so a
 # failed update is authoritative rather than silently using stale indexes.
 apt_install() {
@@ -1034,8 +1034,8 @@ _lazyvim_default_sha() {
 
 install_lazyvim() {
 	local sha
-	# nvim-treesitter may compile parsers after a Box replacement. The starter
-	# config persists in the Managed home, but its compiler is Box-tier state.
+	# nvim-treesitter may compile parsers after a container replacement. The starter
+	# config persists in the Managed home, but its compiler is container-tier state.
 	if [ -L "$HOME/.config/nvim" ]; then
 		echo "Error: refusing symlinked LazyVim destination: $HOME/.config/nvim" >&2
 		return 1
@@ -1119,7 +1119,7 @@ elif [[ ",$editor_list," == *",nvim,"* ]]; then
 fi
 
 # Prompt for the default editor if multiple were installed. Persist this
-# separately from the editor set so noninteractive Box reconciliation cannot
+# separately from the editor set so noninteractive container reconciliation cannot
 # silently reset a user's non-first choice.
 editor_cmd="nano"
 if [ ${#installed_editors[@]} -gt 1 ] && $INTERACTIVE; then
@@ -1920,7 +1920,7 @@ install_herdr() {
 
 # Rex (Superlogical) is published only through the vendor's signed APT
 # repository, not GitHub releases (ADR 0012). The repository is never added to
-# the Box's system sources: an unrelated vendor outage must not break Box-tier
+# squarebox's system sources: an unrelated vendor outage must not break container-tier
 # apt_install calls. Instead an unprivileged, private APT configuration (its
 # own source list, keyring, lists and cache under SB_TMPDIR) authenticates the
 # signed index and downloads exactly one rex .deb, which is then installed
@@ -2020,7 +2020,7 @@ install_rex() {
 
 # Tailscale exposure is a separate, explicit opt-in recorded as a Managed-home
 # marker that the entrypoint turns into `rex server start --tailscale` at every
-# Box start. Only the node owner is admitted (Rex's default). Non-interactive
+# container start. Only the node owner is admitted (Rex's default). Non-interactive
 # runs never change the marker; a symlinked marker is refused.
 configure_rex_tailscale() {
 	local marker="$HOME/.squarebox-rex-tailscale" want=false
@@ -2035,7 +2035,7 @@ configure_rex_tailscale() {
 		# This prompt follows installation, so cancelling it must not abandon
 		# the Selection commit: Esc/Ctrl-C leaves the preference unchanged.
 		local rc=0
-		gum confirm "Serve Rex to your Mac/iPhone over Tailscale? (signs this Box in as a tailnet device)" \
+		gum confirm "Serve Rex to your Mac/iPhone over Tailscale? (signs this container in as a tailnet device)" \
 			--default="$current" || rc=$?
 		case "$rc" in
 			0) want=true ;;
@@ -2094,9 +2094,9 @@ for mux in $(echo "$mux_list" | tr ',' ' '); do
 			if install_rex; then installed_mux+=("rex"); committed_mux+=("rex")
 				configure_rex_tailscale || record_failure "Rex Tailscale preference could not be saved"
 			elif $SB_BOX_RECONCILE; then
-				# Box start must not depend on the vendor repository (ADR 0012):
+				# Container start must not depend on the vendor repository (ADR 0012):
 				# keep the Selection and retry at the next start or sqrbx-setup.
-				echo "WARNING: Rex could not be reinstalled; the Box starts without it." >&2
+				echo "WARNING: Rex could not be reinstalled; the container starts without it." >&2
 				committed_mux+=("rex")
 			else
 				record_failure "Rex installation failed; new Selection was not committed"
@@ -2568,7 +2568,7 @@ _install_pwsh_inner() {
 		echo "Error: PowerShell release asset SHA-256 mismatch" >&2
 		return 1
 	fi
-	# The .deb is resolved and verified before any Box mutation. Install it
+	# The .deb is resolved and verified before any container mutation. Install it
 	# through apt so declared dependencies resolve; the Dockerfile sudoers
 	# grant dev passwordless apt-get/dpkg.
 	apt_install "$deb" || return 1

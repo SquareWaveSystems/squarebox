@@ -12,7 +12,7 @@ adapter boundaries are covered by automated/static checks.
   CPU limits are applied when the cgroup controllers are delegated, and that
   install prints a note instead of failing when they are not.
 - [ ] On Docker Desktop (macOS or Windows), confirm `auto` limits match the VM's
-  resources and that `docker inspect` shows them on the Box.
+  resources and that `docker inspect` shows them on squarebox.
 
 ## Windows adapter migration
 
@@ -22,7 +22,7 @@ adapter boundaries are covered by automated/static checks.
   there. Repeat both directions with Docker Desktop and Podman.
 - [ ] Malformed, duplicate-field, foreign-owner, and unexpected-profile state
   fails without changing state or either profile.
-- [ ] Migration changes no Box/image identity or Workspace, Managed-home, or SSH
+- [ ] Migration changes no container/image identity or Workspace, Managed-home, or SSH
   content.
 
 Record the Candidate version, source SHA, image digest, and result for any
@@ -39,8 +39,8 @@ optional follow-up run.
 - [ ] Custom install path, Workspace, and Managed-home volume survive rebuild and purge correctly
 - [ ] Purge refuses an unrelated directory/container/image/volume with a colliding name
 - [ ] Docker daemon unavailable during uninstall produces a clear nonzero partial-cleanup result
-- [ ] Rex: select `rex`, answer yes to Tailscale, complete the sign-in from `rex server status`, attach from the Rex Mac app over the tailnet, rebuild, and confirm it reattaches without signing in again; delete `~/.squarebox-rex-tailscale`, restart the Box, and confirm the device is unreachable
-- [ ] Rex device name: write a name to the first line of `~/.squarebox-rex-tailscale`, restart the Box, and confirm the tailnet device takes that name and keeps it across a second restart
+- [ ] Rex: select `rex`, answer yes to Tailscale, complete the sign-in from `rex server status`, attach from the Rex Mac app over the tailnet, rebuild, and confirm it reattaches without signing in again; delete `~/.squarebox-rex-tailscale`, restart squarebox, and confirm the device is unreachable
+- [ ] Rex device name: write a name to the first line of `~/.squarebox-rex-tailscale`, restart squarebox, and confirm the tailnet device takes that name and keeps it across a second restart
 
 ## Candidate promotion
 

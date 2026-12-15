@@ -1,6 +1,6 @@
 # 🟧📦 squarebox
 
-**Modern CLI/TUI tools and AI coding assistants in a portable development Box.**
+**Modern CLI/TUI tools and AI coding assistants in a portable development container.**
 
 Run the same terminal environment on your desktop, server, or Codespace.
 One-line install, interactive setup, and persistent tools and settings.
@@ -45,7 +45,7 @@ squarebox        # or: sqrbx
 
 Your code lives in `~/squarebox/workspace`, mounted at `/workspace`.
 Shell history, credentials, assistant data, and SDKs live in the persistent
-`squarebox-home` volume. Both survive Box replacement. Selected system packages
+`squarebox-home` volume. Both survive container replacement. Selected system packages
 are reinstalled automatically; manually installed system packages are lost.
 
 For a persistent server or NAS, see [server deployment](docs/usage.md#server-deployment).
@@ -145,7 +145,7 @@ See [shell configuration](docs/usage.md#shell-configuration) and
 Everyday commands
 -----------------
 
-Run these inside the Box:
+Run these inside squarebox:
 
 ```bash
 sqrbx-help               # commands and navigation shortcuts
@@ -157,7 +157,7 @@ sqrbx-update --apply     # update installed registered tools
 sqrbx-update lazygit     # update or install one named tool
 ```
 
-From the host, run `sqrbx-rebuild` to update the Box itself. This keeps your
+From the host, run `sqrbx-rebuild` to update squarebox itself. This keeps your
 workspace and persistent home, and reuses your installation settings.
 Some bundled tools require a rebuild to update.
 
@@ -174,7 +174,7 @@ From the host:
 sqrbx-uninstall
 ```
 
-This removes the Box and shell integration, keeping your workspace and
+This removes the container and shell integration, keeping your workspace and
 persistent home. `sqrbx-uninstall --purge` (PowerShell: `-Purge`) also removes
 the persistent home and install directory, **including a workspace inside it**.
 A custom external workspace is preserved.
@@ -183,9 +183,9 @@ See [uninstall options and recovery](docs/usage.md#uninstall-and-recovery).
 Security
 --------
 
-The Box is a development environment with access to your mounted files and
+Squarebox is a development environment with access to your mounted files and
 credentials. SSH agent forwarding and SSH-directory mounts require explicit
-opt-in, and the Box has memory and CPU limits. If you run AI agents unattended
+opt-in, and squarebox has memory and CPU limits. If you run AI agents unattended
 (Pi, or the `*-yolo` aliases), read
 [Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) first.
 See [SECURITY.md](SECURITY.md) for SSH access, the trust model, artifact
