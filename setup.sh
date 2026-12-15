@@ -629,7 +629,7 @@ if $INTERACTIVE; then
 				omp)      gum_selected="${gum_selected:+$gum_selected,}Oh My Pi" ;;
 			esac
 		done
-		gum_args=(--no-limit --header "Select AI coding assistants (space=toggle, enter=confirm):")
+		gum_args=(--no-limit --header "Select AI coding assistants (x=toggle, enter=confirm):")
 		[ -n "$gum_selected" ] && gum_args+=(--selected "$gum_selected")
 		if ! selected=$(gum choose "${gum_args[@]}" \
 			"Claude Code" "GitHub Copilot CLI" "Google Gemini CLI" \

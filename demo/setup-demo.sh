@@ -74,7 +74,7 @@ echo "GitHub CLI: already authenticated"
 # AI assistants — real gum choose (same as setup.sh)
 section_header "AI Coding Assistants"
 selected=$(gum choose --no-limit \
-    --header "Select AI coding assistants (space=toggle, enter=confirm):" \
+    --header "Select AI coding assistants (x=toggle, enter=confirm):" \
     "Claude Code" "GitHub Copilot CLI" "Google Gemini CLI" \
     "OpenAI Codex CLI" "OpenCode" "Pi Coding Agent" "Oh My Pi") || true
 
