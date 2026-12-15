@@ -108,7 +108,7 @@ validate_selection_state_dir() {
 	done
 }
 
-# Box-tier packages live in the writable layer and disappear when a Box is
+# Container-tier packages live in the writable layer and disappear when a container is
 # replaced, while their Selection lives in the Workspace. Ask setup to
 # reconcile only when Observed state is missing or needs a managed migration.
 # Mirrors setup.sh: Rex is observed only as the held vendor package, so an
@@ -151,9 +151,9 @@ box_reconcile_needed() {
 
 reconcile_box_as_current_user() {
 	if box_reconcile_needed; then
-		echo "squarebox: reconciling saved Box-tier selections..."
+		echo "squarebox: reconciling saved container-tier selections..."
 		/usr/local/lib/squarebox/setup.sh --reconcile-box || {
-			echo "squarebox: Box-tier reconciliation failed; see diagnostics above" >&2
+			echo "squarebox: container-tier reconciliation failed; see diagnostics above" >&2
 			return 1
 		}
 	fi
@@ -161,7 +161,7 @@ reconcile_box_as_current_user() {
 
 # Rex is a session server for the Rex Mac/iOS apps (ADR 0012). When it is
 # selected and observed, start the current user's personal server so clients
-# can attach as soon as the Box is up. Without the opt-in marker it listens only
+# can attach as soon as squarebox is up. Without the opt-in marker it listens only
 # on its owner-only Unix socket below the Managed home. The marker adds
 # --tailscale, which Rex must receive at every start (a restarted server reverts
 # to its start flags); the enrolled tsnet identity persists in the Managed home.
@@ -170,7 +170,7 @@ reconcile_box_as_current_user() {
 # persistent hostname setting, so without it every start re-registers the node
 # as Rex's default `rex`. Only one bounded line is read, and a name that is not
 # a single DNS label is ignored with a warning (Tailscale stays on). A start
-# failure is reported but never blocks the Box.
+# failure is reported but never blocks squarebox.
 rex_tailscale_hostname_valid() {
 	[[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]
 }
@@ -258,11 +258,11 @@ if [ "$(id -u)" = "0" ]; then
 	/usr/local/lib/squarebox/refresh-dotfiles.sh "$PUID:$PGID"
 
 	if box_reconcile_needed; then
-		echo "squarebox: reconciling saved Box-tier selections..."
+		echo "squarebox: reconciling saved container-tier selections..."
 		setpriv --reuid "$PUID" --regid "$PGID" --init-groups -- \
 			/usr/bin/env HOME=/home/dev USER=dev \
 			/usr/local/lib/squarebox/setup.sh --reconcile-box || {
-				echo "squarebox: Box-tier reconciliation failed; see diagnostics above" >&2
+				echo "squarebox: container-tier reconciliation failed; see diagnostics above" >&2
 				exit 1
 			}
 	fi

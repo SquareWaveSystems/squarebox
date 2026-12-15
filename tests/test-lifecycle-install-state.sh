@@ -209,7 +209,7 @@ export PATH="$TMP/bin:$PATH" HOME="$TMP/home" SHELL=/bin/bash
 PRIMARY_HOME="$HOME"
 
 # A native unprivileged Linux adapter cannot safely manage host-owned private
-# config after asking the Box to use a different numeric identity. Reject that
+# config after asking squarebox to use a different numeric identity. Reject that
 # split before the checkout or any runtime resource exists.
 HOST_UID=12345; HOST_GID=23456
 BAD_UID=12346; BAD_GID=23457
@@ -304,7 +304,7 @@ fi
 grep -q 'invalid Install identity' "$TMP/linux-uninstall-drive.out"
 
 # Root-run rootful runtimes may intentionally assign NAS/Unraid ownership, and
-# non-Linux Docker Desktop adapters retain their adapter-native Box identity.
+# non-Linux Docker Desktop adapters retain their adapter-native container identity.
 ROOTFUL_RUNTIME="$TMP/runtime-rootful-override"
 mkdir -p "$ROOTFUL_RUNTIME" "$TMP/rootful-home"
 HOME="$TMP/rootful-home" MOCK_RUNTIME="$ROOTFUL_RUNTIME" \
@@ -416,7 +416,7 @@ grep -qxE '[0-9a-f]{40}' "$SQUAREBOX_DIR/.squarebox/managed-config/starship.toml
 grep -qxE '[0-9a-f]{40}' "$SQUAREBOX_DIR/.squarebox/managed-config/lazygit-config.yml.blob"
 
 # Host ~/.ssh holds private keys and a forwarded agent can sign with every
-# loaded key. Unattended AI agents run inside the Box, so both the directory
+# loaded key. Unattended AI agents run inside squarebox, so both the directory
 # mount and agent forwarding are explicit opt-ins persisted for rebuilds.
 export HOME="$TMP/ssh-home"; mkdir -p "$HOME/.ssh"
 printf 'Host example\n' >"$HOME/.ssh/config"
@@ -452,7 +452,7 @@ grep -q 'no SSH agent is forwarded and ~/.ssh is not mounted.*SQUAREBOX_FORWARD_
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-agent-default.out" 2>&1
 assert_no_agent_forward
 assert_no_ssh_dir_mount
-grep -q 'SSH agent is not forwarded into the Box.*SQUAREBOX_FORWARD_SSH_AGENT=1' "$TMP/ssh-agent-default.out"
+grep -q 'SSH agent is not forwarded into squarebox.*SQUAREBOX_FORWARD_SSH_AGENT=1' "$TMP/ssh-agent-default.out"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 
 : >"$MOCK_RUNTIME/calls"
@@ -568,7 +568,7 @@ ssh_create_call | grep -qF -- '--memory=12288m'
 ssh_create_call | grep -qF -- '--cpus=7'
 grep -qxF 'MEMORY_LIMIT=auto' "$LIMITS_STATE"
 grep -qxF 'CPU_LIMIT=auto' "$LIMITS_STATE"
-# An unmeasurable runtime leaves the Box unlimited with a note, not a failure.
+# An unmeasurable runtime leaves squarebox unlimited with a note, not a failure.
 : >"$MOCK_RUNTIME/calls"
 limits_env "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/limits-unknown.out" 2>&1
 ! ssh_create_call | grep -qE -- '--memory=|--cpus=' || exit 1
@@ -616,7 +616,7 @@ for invalid in SQUAREBOX_MEMORY_LIMIT=8G SQUAREBOX_MEMORY_LIMIT=8192 SQUAREBOX_C
 done
 limits_env "$SQUAREBOX_DIR/uninstall.sh" --yes >/dev/null
 
-# The Workspace is read-write to every Box process, so it must not contain or
+# The Workspace is read-write to every container process, so it must not contain or
 # overlap host files the host executes, even through a symlink.
 export HOME="$TMP/guard-home"; mkdir -p "$HOME/.config" "$HOME/projects"
 ln -s "$HOME" "$TMP/guard-home-link"
@@ -749,7 +749,7 @@ grep -Eq '^rename squarebox-candidate-.* squarebox$' "$MOCK_RUNTIME/calls"
 ! grep -q '^run ' "$MOCK_RUNTIME/calls"
 
 # Every handled rebuild boundary before state publication restores the same
-# canonical Box and Install identity. Temporary names must not survive cleanup.
+# canonical container and Install identity. Temporary names must not survive cleanup.
 cp "$STATE" "$TMP/transaction-state.before"
 INSTALL_ID=$(sed -n 's/^INSTALL_ID=//p' "$STATE")
 for boundary in checkout image-alias managed-config candidate-create host-profile candidate-start provision old-box-preserved candidate-promoted state-publish; do
@@ -763,7 +763,7 @@ for boundary in checkout image-alias managed-config candidate-create host-profil
   ! find "$MOCK_RUNTIME" -maxdepth 1 -type f \( -name 'name-*-candidate-*' -o -name 'name-*-rollback-*' \) | grep -q .
 done
 
-# Recorded custom Box names use bounded, derived transaction names and return to
+# Recorded custom container names use bounded, derived transaction names and return to
 # their exact canonical identity after promotion.
 sed -i 's/^CONTAINER_NAME=.*/CONTAINER_NAME=team.box-custom/' "$STATE"
 : >"$MOCK_RUNTIME/calls"
@@ -777,7 +777,7 @@ grep -qxF "# squarebox-install-id=$INSTALL_ID" "$HOME/.squarebox-shell-init"
 bash -c '. "$HOME/.squarebox-shell-init"; sqrbx' >/dev/null
 printf '%s' other-install >"$MOCK_RUNTIME/container"
 if bash -c '. "$HOME/.squarebox-shell-init"; sqrbx' >"$TMP/start-owner.out" 2>&1; then
-  echo 'shell adapter started a fixed-name Box owned by another identity' >&2
+  echo 'shell adapter started a fixed-name container owned by another identity' >&2
   exit 1
 fi
 grep -q 'Install identity mismatch' "$TMP/start-owner.out"
@@ -920,7 +920,7 @@ if "$ROOT/install.sh" --not-a-real-option >/dev/null 2>&1; then
 fi
 
 # Rootless Podman maps the invoking host user to the image's dev identity and
-# disables SELinux relabeling for this home-mounting development Box. Native
+# disables SELinux relabeling for this home-mounting development container. Native
 # unprivileged identity mismatches are rejected before runtime inspection; the
 # runtime-specific check remains the fail-closed control for root invocation.
 # Private :Z labels on Workspace/config/SSH paths make those host paths

@@ -56,7 +56,7 @@ grep -q "'--security-opt', 'label=disable'" install.ps1
 ! grep -Eq ':ro,Z|BindSuffix.*:Z' install.ps1
 grep -q 'GIT_CONFIG_DIR\|GitConfigDir' install.ps1
 ! grep -Fq "Join-Path \$env:USERPROFILE '.config\git'" install.ps1
-grep -q "if (\$LASTEXITCODE -ne 0) { Abort 'Managed Box failed to start.' }" install.ps1
+grep -q "if (\$LASTEXITCODE -ne 0) { Abort 'Managed container failed to start.' }" install.ps1
 grep -q 'installed but unreachable' uninstall.ps1
 grep -q 'does not match the recorded image' uninstall.ps1
 grep -q 'Persisted adopted-home authority' install.ps1

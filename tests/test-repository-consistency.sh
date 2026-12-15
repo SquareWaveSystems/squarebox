@@ -53,7 +53,7 @@ test "$(jq '[.mounts[]? | select(
 	.target == "/home/dev" and
 	.type == "volume"
 )] | length' .devcontainer/devcontainer.json)" = 1 \
-	|| fail "Dev Container Managed home is not a rebuild-stable, per-Box volume"
+	|| fail "Dev Container Managed home is not a rebuild-stable, per-container volume"
 
 # The Dev Container must keep the installers' capability reduction and PID
 # bound. Its only documented extra is SYS_CHROOT, which the SSH server Feature
@@ -73,7 +73,7 @@ test "$(jq -r '[.runArgs[]? | select(. == "--pids-limit=4096")] | length' \
 	|| fail "Dev Container is not bounded to 4096 PIDs"
 test "$(jq -r '[.runArgs[]? | select(test("^--(privileged|cap-add=ALL|security-opt|pids-limit=(-1|0)$)"))] | length' \
 	.devcontainer/devcontainer.json)" = 0 \
-	|| fail "Dev Container runArgs weaken the hardened Box"
+	|| fail "Dev Container runArgs weaken the hardened container"
 test "$(jq -r '[.capAdd[]?, .privileged // empty, .securityOpt[]?] | length' \
 	.devcontainer/devcontainer.json)" = 0 \
 	|| fail "Dev Container must not widen authority through capAdd/privileged/securityOpt"

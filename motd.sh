@@ -2,7 +2,7 @@
 # squarebox MOTD — orange metallic banner with SDK info
 
 # Herdr creates a fresh interactive shell for every managed pane and exports
-# HERDR_ENV=1 there. The outer Box shell has already shown the MOTD, so avoid
+# HERDR_ENV=1 there. The outer container shell has already shown the MOTD, so avoid
 # repeating the full banner in every Herdr tab and split.
 [ "${HERDR_ENV:-}" = 1 ] && exit 0
 

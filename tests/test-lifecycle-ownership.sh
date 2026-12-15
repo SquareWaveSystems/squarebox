@@ -113,7 +113,7 @@ assert_uninstall_rejects_state edge_without_build "sed -i 's/^EDGE=0\$/EDGE=1/; 
 
 export CONTAINER_OWNER=some-other-install
 if "$ROOT/uninstall.sh" --yes >"$TMP/owner.out" 2>&1; then
-  echo 'uninstaller removed a Box owned by another identity' >&2; exit 1
+  echo 'uninstaller removed a container owned by another identity' >&2; exit 1
 fi
 grep -q 'not owned by this Install identity' "$TMP/owner.out"
 test -d "$TMP/custom"
@@ -159,7 +159,7 @@ unset CONTAINER_OWNER
 rm -f "$MOCK_STATE/"* "$MOCK_LOG"
 export FLIP_CONTAINER_OWNER=1
 if "$ROOT/uninstall.sh" --yes >"$TMP/recheck-owner.out" 2>&1; then
-  echo 'uninstaller removed a Box whose owner changed after planning' >&2; exit 1
+  echo 'uninstaller removed a container whose owner changed after planning' >&2; exit 1
 fi
 grep -q 'changed ownership after confirmation' "$TMP/recheck-owner.out"
 ! grep -q '^rm -f ' "$MOCK_LOG"

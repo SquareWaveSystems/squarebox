@@ -35,14 +35,14 @@ PUID, and PGID. Omitted values on rebuild are read from the recorded Install
 identity.
 
 SQUAREBOX_FORWARD_SSH_AGENT=1 opts in to forwarding the host SSH agent socket
-(with read-only ~/.ssh/config and known_hosts); Box processes, including
+(with read-only ~/.ssh/config and known_hosts); container processes, including
 unattended AI agents, can then sign with every loaded key. 0 turns it off.
 
 SQUAREBOX_MOUNT_SSH=1 opts in to mounting ~/.ssh (including private keys)
 read-only when no SSH agent socket is forwarded; 0 turns it back off.
 
 SQUAREBOX_MEMORY_LIMIT (for example 8g or 4096m) and SQUAREBOX_CPU_LIMIT (for
-example 4 or 2.5) bound the Box. The default, auto, leaves the host a share of
+example 4 or 2.5) bound squarebox. The default, auto, leaves the host a share of
 memory and one CPU; 0 removes the limit.
 EOF
 }
@@ -186,8 +186,8 @@ windows_executed_dirs() {
 		canonical_host_path "$value"; echo
 	done
 }
-# Prints why a Workspace would let Box processes change host-executed files,
-# or nothing when it is safe. The Workspace is read-write to every Box process.
+# Prints why a Workspace would let container processes change host-executed files,
+# or nothing when it is safe. The Workspace is read-write to every container process.
 unsafe_workspace_reason() {
 	local workspace install home user_home rel first system in_home executed
 	workspace="$(canonical_host_path "$1")"
@@ -379,7 +379,7 @@ REQUESTED_TAG="${SQUAREBOX_TAG:-${STATE_REQUESTED_TAG:-}}"
 EDGE="${CLI_EDGE:-${SQUAREBOX_EDGE:-${STATE_EDGE:-0}}}"
 BUILD="${CLI_BUILD:-${SQUAREBOX_BUILD:-${STATE_BUILD:-0}}}"
 [ "$EDGE" = 1 ] && BUILD=1
-# Mounting ~/.ssh exposes private keys to every Box process, including
+# Mounting ~/.ssh exposes private keys to every container process, including
 # unattended AI agents, so it is an explicit opt-in recorded for rebuilds.
 MOUNT_SSH="${SQUAREBOX_MOUNT_SSH:-${STATE_MOUNT_SSH:-0}}"
 case "$MOUNT_SSH" in 0|1) ;; *) echo "Error: SQUAREBOX_MOUNT_SSH must be 0 or 1 (got '$MOUNT_SSH')." >&2; exit 64 ;; esac
@@ -391,7 +391,7 @@ LEGACY_MOUNT_SSH_RESET=0
 if [ -z "${SQUAREBOX_MOUNT_SSH:-}" ] && [ "$HAD_STATE" = 1 ] && [ "$STATE_FORMAT" != 3 ] && [ "$STATE_MOUNT_SSH" = 1 ]; then
 	MOUNT_SSH=0; LEGACY_MOUNT_SSH_RESET=1
 fi
-# A forwarded agent lets every Box process, including unattended AI agents,
+# A forwarded agent lets every container process, including unattended AI agents,
 # sign with every loaded key, so forwarding is also an explicit opt-in.
 FORWARD_SSH_AGENT="${SQUAREBOX_FORWARD_SSH_AGENT:-${STATE_FORWARD_SSH_AGENT:-0}}"
 case "$FORWARD_SSH_AGENT" in 0|1) ;; *) echo "Error: SQUAREBOX_FORWARD_SSH_AGENT must be 0 or 1 (got '$FORWARD_SSH_AGENT')." >&2; exit 64 ;; esac
@@ -441,12 +441,12 @@ fi
 _workspace_reason="$(unsafe_workspace_reason "$WORKSPACE_DIR")"
 if [ -n "$_workspace_reason" ]; then
 	echo "Error: unsafe Workspace path '$WORKSPACE_DIR': $_workspace_reason." >&2
-	echo "       Box processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Set SQUAREBOX_WORKSPACE to a dedicated project directory." >&2
+	echo "       Container processes, including unattended AI agents, can write the whole Workspace, so it must not expose files the host executes. Set SQUAREBOX_WORKSPACE to a dedicated project directory." >&2
 	exit 64
 fi
 same_state_path "$GIT_CONFIG_DIR" "$INSTALL_DIR/.squarebox/identity/git" || { echo "Error: private Git identity path escaped managed state." >&2; exit 64; }
 [[ "$HOME_VOLUME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Error: invalid Managed-home name '$HOME_VOLUME'." >&2; exit 64; }
-[[ "$CONTAINER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Error: invalid Box name '$CONTAINER_NAME'." >&2; exit 64; }
+[[ "$CONTAINER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || { echo "Error: invalid container name '$CONTAINER_NAME'." >&2; exit 64; }
 [[ "$IMAGE_ALIAS" =~ ^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$ ]] || { echo "Error: invalid image alias '$IMAGE_ALIAS'." >&2; exit 64; }
 [[ "$IMAGE_REPOSITORY" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || { echo "Error: invalid image repository '$IMAGE_REPOSITORY'." >&2; exit 64; }
 
@@ -716,7 +716,7 @@ owned_label() {
 	case "$1" in
 		container)
 			if ! value="$(rt_cmd inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "$2" 2>/dev/null)"; then
-				echo "Error: unable to verify ownership label for Box '$2'." >&2; return 1
+				echo "Error: unable to verify ownership label for container '$2'." >&2; return 1
 			fi ;;
 		volume)
 			if ! value="$(rt_cmd volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$2" 2>/dev/null)"; then
@@ -816,7 +816,7 @@ fi
 if rt_cmd container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
 	_c_owner="$(owned_label container "$CONTAINER_NAME")"
 	if [ "$_c_owner" != "$INSTALL_ID" ] && ! { [ -z "$_c_owner" ] && [ "$ADOPT" = 1 ]; }; then
-		echo "Error: Box '$CONTAINER_NAME' is not owned by this Install identity." >&2; exit 1
+		echo "Error: container '$CONTAINER_NAME' is not owned by this Install identity." >&2; exit 1
 	fi
 	HAD_CONTAINER=1
 fi
@@ -829,7 +829,7 @@ ROLLBACK_NAME="${_candidate_prefix}-rollback-${_transaction_suffix}"
 for _transaction_name in "$CANDIDATE_NAME" "$ROLLBACK_NAME"; do
 	if rt_cmd container inspect "$_transaction_name" >/dev/null 2>&1; then
 		echo "Error: lifecycle transaction name already exists: '$_transaction_name'." >&2
-		echo "       Inspect and remove or rename that stale Box before retrying." >&2
+		echo "       Inspect and remove or rename that stale container before retrying." >&2
 		exit 1
 	fi
 done
@@ -1020,13 +1020,13 @@ RT_OPTS=(--label "$MANAGED_LABEL=true" --label "$IDENTITY_LABEL=$INSTALL_ID"
 	--cap-add=SETUID --cap-add=SETGID --cap-add=KILL --pids-limit=4096
 	-e "PUID=$PUID" -e "PGID=$PGID")
 if [ "$RUNTIME" = podman ]; then
-	# This development Box mounts a host Workspace, managed configuration,
+	# This development container mounts a host Workspace, managed configuration,
 	# system time, and optionally SSH material. A private :Z relabel would make
 	# those paths exclusive to one container, so disable SELinux separation for
-	# this Box and leave every host bind's label untouched.
+	# this container and leave every host bind's label untouched.
 	RT_OPTS+=(--security-opt label=disable)
 	# Rootless Podman must map the invoking host user to the image's fixed dev
-	# identity. Bare keep-id instead preserves a non-1000 host UID inside the Box.
+	# identity. Bare keep-id instead preserves a non-1000 host UID inside squarebox.
 	[ "$ROOTLESS_PODMAN" = 1 ] && RT_OPTS+=(--userns=keep-id:uid=1000,gid=1000)
 fi
 # Bound memory and CPU so a runaway build or agent cannot starve the host.
@@ -1060,9 +1060,9 @@ case "$MEMORY_LIMIT" in
 	auto)
 		_mem_bytes="$(runtime_resource .MemTotal .Host.MemTotal || true)"
 		if [ -z "$_mem_bytes" ] || [ "$_mem_bytes" -lt 1073741824 ]; then
-			echo "Note: could not measure runtime memory; the Box has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one)."
+			echo "Note: could not measure runtime memory; squarebox has no memory limit (set SQUAREBOX_MEMORY_LIMIT to choose one)."
 		elif limit_controller_missing memory; then
-			echo "Note: the $RUNTIME runtime cannot apply a memory limit (no usable memory cgroup controller); the Box has no memory limit."
+			echo "Note: the $RUNTIME runtime cannot apply a memory limit (no usable memory cgroup controller); squarebox has no memory limit."
 		else
 			EFFECTIVE_MEMORY_LIMIT="$((_mem_bytes * 3 / 4 / 1048576))m"
 		fi ;;
@@ -1073,10 +1073,10 @@ case "$CPU_LIMIT" in
 	auto)
 		_cpu_count="$(runtime_resource .NCPU .Host.CPUs || true)"
 		if [ -z "$_cpu_count" ]; then
-			echo "Note: could not count runtime CPUs; the Box has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one)."
+			echo "Note: could not count runtime CPUs; squarebox has no CPU limit (set SQUAREBOX_CPU_LIMIT to choose one)."
 		elif [ "$_cpu_count" -lt 2 ]; then :
 		elif limit_controller_missing cpu; then
-			echo "Note: the $RUNTIME runtime cannot apply a CPU limit (no usable cpu cgroup controller); the Box has no CPU limit."
+			echo "Note: the $RUNTIME runtime cannot apply a CPU limit (no usable cpu cgroup controller); squarebox has no CPU limit."
 		else
 			EFFECTIVE_CPU_LIMIT="$((_cpu_count - 1))"
 		fi ;;
@@ -1117,12 +1117,12 @@ elif [ -d "$USER_HOME/.ssh" ] && [ "$MOUNT_SSH" = 1 ]; then
 	echo "Note: SSH agent not forwarded; mounting ~/.ssh read-only (SQUAREBOX_MOUNT_SSH=1)."
 	RT_VOLUMES+=(-v "$(bind_spec "$USER_HOME/.ssh" /home/dev/.ssh "$ro_bind_mode")")
 elif [ "$_agent_available" = 1 ]; then
-	echo "Note: your SSH agent is not forwarded into the Box. Rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1 to forward it; every Box process, including unattended AI agents, can then sign with your loaded keys (prefer keys added with ssh-add -c)."
+	echo "Note: your SSH agent is not forwarded into squarebox. Rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1 to forward it; every container process, including unattended AI agents, can then sign with your loaded keys (prefer keys added with ssh-add -c)."
 elif [ -d "$USER_HOME/.ssh" ]; then
 	echo "Note: no SSH agent is forwarded and ~/.ssh is not mounted. Start an agent and rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1, or rebuild with SQUAREBOX_MOUNT_SSH=1 to mount ~/.ssh (including private keys) read-only."
 fi
 
-echo "Creating Candidate Box..."
+echo "Creating Candidate container..."
 _create_log="$(mktemp)"
 if ! rt_cmd create -it --name "$CANDIDATE_NAME" "${RT_OPTS[@]}" "${RT_VOLUMES[@]}" "$IMAGE_ALIAS" >"$_create_log" 2>&1; then
 	cat "$_create_log" >&2; exit 1
@@ -1311,27 +1311,27 @@ fi
 	fail_at host-profile
 
 	# Every Candidate must prove that its entrypoint reaches a running state.
-	echo "Validating Candidate Box..."
+	echo "Validating Candidate container..."
 	rt_cmd start "$CANDIDATE_NAME" >/dev/null
 	_candidate_running="$(rt_cmd inspect -f '{{.State.Running}}' "$CANDIDATE_NAME" 2>/dev/null || true)"
-	[ "$_candidate_running" = true ] || { echo "Error: Candidate Box exited during validation." >&2; exit 1; }
+	[ "$_candidate_running" = true ] || { echo "Error: Candidate container exited during validation." >&2; exit 1; }
 	fail_at candidate-start
 
-	# Provision the Candidate before it can replace the prior canonical Box.
+	# Provision the Candidate before it can replace the prior canonical container.
 	if [ ${#_seed_sections[@]} -gt 0 ]; then
-		echo "Provisioning requested Selection on the Candidate Box (${_seed_sections[*]})..."
+		echo "Provisioning requested Selection on the Candidate container (${_seed_sections[*]})..."
 		if ! rt_cmd exec -u dev -e HOME=/home/dev "$CANDIDATE_NAME" /usr/local/lib/squarebox/setup.sh --rerun "${_seed_sections[@]}"; then
 			rt_cmd stop "$CANDIDATE_NAME" >/dev/null 2>&1 || true
-			echo "Error: requested provisioning failed; the prior Box remains available." >&2; exit 1
+			echo "Error: requested provisioning failed; the prior container remains available." >&2; exit 1
 		fi
 		fail_at provision
 	fi
 	rt_cmd stop "$CANDIDATE_NAME" >/dev/null
 
-# Commit point: preserve the prior Box under a rollback name, promote the
+# Commit point: preserve the prior container under a rollback name, promote the
 # validated Candidate to the canonical name, then atomically publish state.
 if [ "$HAD_CONTAINER" = 1 ]; then
-	echo "Promoting Candidate Box..."
+	echo "Promoting Candidate container..."
 	rt_cmd rename "$CONTAINER_NAME" "$ROLLBACK_NAME"
 	OLD_CONTAINER_RENAMED=1
 	fail_at old-box-preserved
@@ -1348,14 +1348,14 @@ rm -rf -- "$MANAGED_BACKUP_DIR"
 MANAGED_BACKUP_DIR=""
 if [ "$OLD_CONTAINER_RENAMED" = 1 ]; then
 	rt_cmd rm -f "$ROLLBACK_NAME" >/dev/null || {
-		echo "Warning: committed successfully but could not remove prior Box '$ROLLBACK_NAME'." >&2
+		echo "Warning: committed successfully but could not remove prior container '$ROLLBACK_NAME'." >&2
 		echo "Recovery: verify '$CONTAINER_NAME', then run: $RUNTIME rm -f '$ROLLBACK_NAME'" >&2
 	}
 fi
 
 echo "Install identity recorded at $STATE_FILE"
 if [ -t 0 ]; then
-	if ! rt_interactive start -ai "$CONTAINER_NAME"; then echo "Error: managed Box failed to start." >&2; exit 1; fi
+	if ! rt_interactive start -ai "$CONTAINER_NAME"; then echo "Error: managed container failed to start." >&2; exit 1; fi
 else
 	echo "Install complete. Start a new shell, then run 'squarebox' or 'sqrbx'."
 fi

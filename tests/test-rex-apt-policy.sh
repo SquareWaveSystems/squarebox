@@ -2,7 +2,7 @@
 # Static policy (ADR 0012): Rex is fetched from the vendor's signed APT
 # repository through a private APT configuration. The signing key is pinned by
 # full primary-key fingerprint and verified before APT may trust it, the
-# repository is never added to the Box's system sources, and nothing may
+# repository is never added to squarebox's system sources, and nothing may
 # weaken APT's signature or hash checks.
 set -euo pipefail
 
@@ -67,7 +67,7 @@ if grep -Eq 'trusted=yes|allow-unauthenticated|AllowUnauthenticated=(true|1)|All
 	fail "setup.sh weakens APT authentication"
 fi
 if grep -Eq '/etc/apt/(sources\.list|keyrings|trusted\.gpg)' "$SETUP"; then
-	fail "setup.sh must not add third-party sources or keys to the Box's system APT configuration"
+	fail "setup.sh must not add third-party sources or keys to squarebox's system APT configuration"
 fi
 if grep -Eq 'curl[^|]*(\.gpg|\.asc|keyring)[^|]*\|' "$SETUP"; then
 	fail "an APT key is piped from curl without fingerprint verification"

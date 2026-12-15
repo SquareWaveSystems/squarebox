@@ -60,7 +60,7 @@ services:
       - SETGID
       - KILL
 
-    # Fork-bomb insurance: a runaway Box process cannot exhaust host PIDs.
+    # Fork-bomb insurance: a runaway container process cannot exhaust host PIDs.
     pids_limit: 4096
     # Bound memory and CPU so a runaway build or unattended AI agent cannot
     # starve the host. Compose cannot measure the host, so set these in .env

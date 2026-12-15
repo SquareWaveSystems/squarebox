@@ -68,7 +68,7 @@ play_once() {
     boxed "All boxed up"
     sleep 0.9
 
-    # MOTD, as motd.sh prints it inside the Box, centred vertically. The
+    # MOTD, as motd.sh prints it inside squarebox, centred vertically. The
     # "future" font reads better than motd.sh's smblock through the CRT shader.
     clear
     local pad=$((($(tput lines) - 10) / 2)) i

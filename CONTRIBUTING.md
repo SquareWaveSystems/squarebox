@@ -1,6 +1,6 @@
 # Contributing
 
-Squarebox changes affect host installers, a disposable Box filesystem, a
+Squarebox changes affect host installers, a disposable container filesystem, a
 persistent Managed home, and several runtime adapters. Read `CONTEXT.md` and
 the relevant decisions under `docs/adr/` before changing lifecycle behavior.
 
@@ -86,7 +86,7 @@ checks live in `uat-checklist.md`; they are not an implied release gate.
 | --- | --- |
 | `CONTEXT.md` | Squarebox domain language |
 | `docs/adr/` | Hard-to-reverse architecture decisions |
-| `Dockerfile` | Default Box image |
+| `Dockerfile` | Default container image |
 | `install.sh`, `install.ps1` | Host lifecycle adapters and Install identity creation |
 | `uninstall.sh`, `uninstall.ps1` | Ownership-checked lifecycle cleanup |
 | `setup.sh` | Selection/Observed-state reconciliation |
@@ -111,7 +111,7 @@ Every registry entry declares its Tool tier and verification policy.
 - Managed-home GitHub release downloads use the SHA-256 digest on the exact
   release asset. Missing, malformed, duplicate, or mismatched digests fail
   before installation mutates the destination.
-- Box-tier packages must be reconciled after Box replacement; a saved Selection
+- Container-tier packages must be reconciled after container replacement; a saved Selection
   is not proof the package exists.
 
 Use `scripts/update-versions.sh` for release-asset image-tier refreshes. It

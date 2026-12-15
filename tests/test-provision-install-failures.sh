@@ -697,7 +697,7 @@ rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
 assert_true "[ \"\$(cat '$REX_CANCEL_CASE/setup.rc')\" -eq 0 ] && [ \"\$(cat '$REX_CANCEL_CASE/state/multiplexer')\" = rex ] && [ ! -e '$REX_CANCEL_CASE/home/.squarebox-rex-tailscale' ]" \
 	"cancelling the Rex Tailscale prompt keeps the Selection and leaves the opt-in unchanged"
 
-# A vendor outage during Box reconciliation never fails the Box start.
+# A vendor outage during container reconciliation never fails the container start.
 REX_RECONCILE_CASE="$TMP/rex-reconcile-outage"
 mkdir -p "$REX_RECONCILE_CASE/state" "$REX_RECONCILE_CASE/home"
 printf 'rex\n' > "$REX_RECONCILE_CASE/state/multiplexer"
@@ -711,7 +711,7 @@ HOME="$REX_RECONCILE_CASE/home" SQUAREBOX_STATE_DIR="$REX_RECONCILE_CASE/state" 
 echo $? > "$REX_RECONCILE_CASE/setup.rc"
 set -e
 assert_true "[ \"\$(cat '$REX_RECONCILE_CASE/setup.rc')\" -eq 0 ] && grep -q 'Rex could not be reinstalled' '$REX_RECONCILE_CASE/setup.out' && [ \"\$(cat '$REX_RECONCILE_CASE/state/multiplexer')\" = rex ]" \
-	"a failed Rex reinstall during Box reconciliation warns, keeps the Selection, and succeeds"
+	"a failed Rex reinstall during container reconciliation warns, keeps the Selection, and succeeds"
 
 printf '1..%d\n' "$((PASS + FAIL))"
 [ "$FAIL" -eq 0 ]

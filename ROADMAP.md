@@ -4,7 +4,7 @@
 
 - **Native Windows SSH-agent relay** — prototype a safe bridge for Docker
   Desktop and Podman ([#160](https://github.com/SquareWaveSystems/squarebox/issues/160)).
-- **Codex app-server state** — restore opt-in state safely after Box restart
+- **Codex app-server state** — restore opt-in state safely after container restart
   ([#134](https://github.com/SquareWaveSystems/squarebox/issues/134)).
 - **Learn mode redesign** — opt-in lessons with corrected versioned content,
   binary-based capability checks, an explicit privacy contract, and no command

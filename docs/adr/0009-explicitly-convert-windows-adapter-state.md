@@ -9,7 +9,7 @@ and shell-profile ownership are adapter-native. Letting either normal lifecycle
 reader reinterpret the other's state would weaken fail-closed uninstall and
 profile ownership checks.
 
-Windows OpenSSH exposes a named pipe while Linux Boxes consume a Unix socket.
+Windows OpenSSH exposes a named pipe while Linux containers consume a Unix socket.
 Neither Docker Desktop nor Podman documents one common supported bridge. Agent
 forwarding is therefore tracked separately as an opt-in prototype rather than
 being coupled to state migration.
@@ -18,11 +18,11 @@ being coupled to state migration.
 
 `scripts/migrate-windows-adapter.ps1` is the only cross-adapter conversion path.
 It parses `FORMAT=1` as a closed data set, validates path/resource/source/image
-identities, verifies the live Box and Managed-home ownership, and rejects
+identities, verifies the live container and Managed-home ownership, and rejects
 malformed, foreign, or already-target-native state.
 
 The command translates only Windows path spelling and shell ownership. It does
-not recreate the Box, retag its image, or copy, delete, or reconstruct Workspace
+not recreate squarebox, retag its image, or copy, delete, or reconstruct Workspace
 or Managed home. It snapshots both adapters' profile files, installs the target
 entrypoint, removes source-owned blocks, and atomically replaces Install state.
 Any handled failure restores every snapshotted file.

@@ -357,7 +357,7 @@ jobs:
           docker exec -u dev "$box" bash -c \
             'grep -qx restart-ok ~/.squarebox-e2e-state && command -v tmux >/dev/null'
           scripts/e2e-evidence.sh pass lifecycle.restart \
-            "A stopped Box restarts with persisted Managed-home state and tmux availability"
+            "A stopped container restarts with persisted Managed-home state and tmux availability"
 
           docker rm -f "$box" >/dev/null
           docker run -d --name "$box" \
@@ -370,7 +370,7 @@ jobs:
           docker exec -u dev "$box" bash -c \
             'grep -qx restart-ok ~/.squarebox-e2e-state && command -v tmux >/dev/null'
           scripts/e2e-evidence.sh pass lifecycle.recreate \
-            "A saved tmux Selection is reconciled after Box replacement"
+            "A saved tmux Selection is reconciled after container replacement"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -430,7 +430,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Recreate Compose Box from exact Candidate
+      - name: Recreate Compose container from exact Candidate
         env:
           SQUAREBOX_EVIDENCE_DIR: evidence
           SQUAREBOX_IMAGE_REF: ${{ needs.candidate.outputs.image }}@${{ needs.candidate.outputs.digest }}
@@ -548,7 +548,7 @@ jobs:
           podman exec -u dev -e HOME=/home/dev "$box" bash -c \
             'grep -qx home-ok ~/.squarebox-podman-e2e && command -v tmux >/dev/null'
           scripts/e2e-evidence.sh pass podman.rootless \
-            "Rootless Podman maps the host user to dev, provisions Box-tier tools, and preserves Workspace and Managed-home state"
+            "Rootless Podman maps the host user to dev, provisions container-tier tools, and preserves Workspace and Managed-home state"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

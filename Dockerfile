@@ -1,7 +1,7 @@
 # Gum v0.17.0's release binaries embed vulnerable Go 1.25.1. Upstream has not
 # published a newer stable release, so copy the fixed development binary from
 # its exact multi-architecture OCI manifest. The build below asserts the
-# expected v0.17.1-devel commit identity before the binary enters the Box.
+# expected v0.17.1-devel commit identity before the binary enters squarebox.
 ARG GUM_IMAGE=ghcr.io/charmbracelet/gum@sha256:426c1e40739f11083e06d58ffaac910289eeace709a3d9bddcb8d4566140c93c
 FROM ${GUM_IMAGE} AS gum-source
 
@@ -45,7 +45,7 @@ RUN printf 'path-include=/usr/share/doc/fzf/examples/key-bindings.bash\n' \
 	libicu-dev \
 	locales \
 	# Runtime package installs happen with /etc/localtime bind-mounted read-only.
-	# Configure tzdata in the image, then setup.sh holds it before Box-tier apt.
+	# Configure tzdata in the image, then setup.sh holds it before container-tier apt.
 	tzdata \
 	# Runtime deps for mise-managed SDKs:
 	#   gpg        — mise verifies upstream signatures (Node, etc.)
@@ -138,7 +138,7 @@ RUN set -euo pipefail \
 	&& apt-get install -y --no-install-recommends gh eza \
 	# gh and eza are image-tier tools. Their repositories are build inputs, not
 	# runtime package sources: leaving them configured makes an unrelated outage
-	# prevent Box-tier installs such as tmux, zsh, and fish.
+	# prevent container-tier installs such as tmux, zsh, and fish.
 	&& rm -f /etc/apt/sources.list.d/github-cli.list /etc/apt/sources.list.d/gierens.list \
 		/etc/apt/keyrings/githubcli-archive-keyring.gpg /etc/apt/keyrings/gierens.gpg \
 	# Note: gnupg is kept (also installed in layer 1 as `gpg`) — mise needs it
@@ -165,7 +165,7 @@ RUN rm -f /tmp/checksums.txt /tmp/tools.yaml /tmp/tool-lib.sh /tmp/sb-init.sh
 
 # 4. User Setup
 
-# Runtime authority is intentionally split: apt/dpkg/chown support Box setup;
+# Runtime authority is intentionally split: apt/dpkg/chown support container setup;
 # install stages an image-tier binary; mv may atomically promote only a
 # .<tool>.squarebox.* sibling into /usr/local/bin; rm may clean only that stage.
 RUN userdel -r ubuntu 2>/dev/null || true \

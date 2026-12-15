@@ -66,10 +66,10 @@ Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
 | `SQUAREBOX_RUNTIME` | auto | Force `docker` or `podman`. |
 | `SQUAREBOX_HOME_VOLUME` | `squarebox-home` | Name of the named volume backing `/home/dev`. |
 | `SQUAREBOX_EDGE` | `0` | `1` is equivalent to `--edge`. |
-| `SQUAREBOX_FORWARD_SSH_AGENT` | `0` | `1` forwards your running SSH agent (Bash/POSIX and Git Bash only), with read-only `~/.ssh/config` and `known_hosts`. Every Box process, including AI agents, can then sign with your loaded keys; prefer keys added with `ssh-add -c`. Recorded for rebuilds; set `0` to turn it back off. |
-| `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts your host `~/.ssh` directory, **private keys included**, read-only into the Box when no SSH agent is forwarded. Recorded for rebuilds; set `0` to turn it back off. See [SSH access](../SECURITY.md#ssh-access). |
-| `SQUAREBOX_MEMORY_LIMIT` | `auto` | Box memory limit, such as `8g` or `4096m`. `auto` uses three quarters of the runtime's memory; `0` removes the limit. Recorded for rebuilds (PowerShell: `-MemoryLimit`). |
-| `SQUAREBOX_CPU_LIMIT` | `auto` | Box CPU limit, such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. Recorded for rebuilds (PowerShell: `-CpuLimit`). |
+| `SQUAREBOX_FORWARD_SSH_AGENT` | `0` | `1` forwards your running SSH agent (Bash/POSIX and Git Bash only), with read-only `~/.ssh/config` and `known_hosts`. Every container process, including AI agents, can then sign with your loaded keys; prefer keys added with `ssh-add -c`. Recorded for rebuilds; set `0` to turn it back off. |
+| `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts your host `~/.ssh` directory, **private keys included**, read-only into squarebox when no SSH agent is forwarded. Recorded for rebuilds; set `0` to turn it back off. See [SSH access](../SECURITY.md#ssh-access). |
+| `SQUAREBOX_MEMORY_LIMIT` | `auto` | Container memory limit, such as `8g` or `4096m`. `auto` uses three quarters of the runtime's memory; `0` removes the limit. Recorded for rebuilds (PowerShell: `-MemoryLimit`). |
+| `SQUAREBOX_CPU_LIMIT` | `auto` | Container CPU limit, such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. Recorded for rebuilds (PowerShell: `-CpuLimit`). |
 
 **Non-interactive provisioning** — set any of these to a comma-separated list to
 pre-select a toolset and install it without prompts (handy for servers and
@@ -102,7 +102,7 @@ reviewed `--adopt`/`-Adopt`.
 ## Windows installation
 
 Windows users can install directly from PowerShell - no Git Bash required.
-This handles Release resolution, pull/build, Box creation, and PowerShell functions
+This handles Release resolution, pull/build, container creation, and PowerShell functions
 (`sqrbx`, `squarebox`, etc.) natively:
 
     irm https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.ps1 | iex
@@ -280,12 +280,12 @@ commands you trust.
 ## Rex server
 
 Choose `rex` under multiplexers to run a [Rex](https://www.superlogical.com/rex/)
-server in the Box for the Rex Mac and iOS apps. Rex is proprietary (free) and is
+server in squarebox for the Rex Mac and iOS apps. Rex is proprietary (free) and is
 installed from Superlogical's signed APT repository (see
 [SECURITY.md](../SECURITY.md#download-trust-by-tool-tier)).
 
-The Box starts your Rex server whenever it starts. By default the server listens
-only on its owner-only Unix socket inside the Box, so nothing outside can reach
+The container starts your Rex server whenever it starts. By default the server listens
+only on its owner-only Unix socket inside squarebox, so nothing outside can reach
 it. To attach from your Mac or iPhone, answer yes to the Tailscale question in
 `sqrbx-setup multiplexers`, or create the marker yourself:
 
@@ -296,9 +296,9 @@ rex server status        # first time only: open the sign-in link it shows
 rex server tailscale pair  # QR code for pairing a phone
 ```
 
-The Box joins your tailnet as the device `rex` by default. Every Rex server
+Squarebox joins your tailnet as the device `rex` by default. Every Rex server
 uses that default, so with several of them Tailscale renames the extra ones to
-`rex-1`, `rex-2` and so on. To give this Box a name that says where it runs,
+`rex-1`, `rex-2` and so on. To give this container a name that says where it runs,
 put the name on the first line of the marker (one DNS label: letters, digits
 and hyphens, at most 63 characters):
 
@@ -307,15 +307,15 @@ echo tower-squarebox-rex > ~/.squarebox-rex-tailscale
 rex server stop; rex server start --tailscale --tailscale-hostname tower-squarebox-rex
 ```
 
-The Box passes that name to Rex at every start. Rex has no other persistent
+Squarebox passes that name to Rex at every start. Rex has no other persistent
 name setting, so `rex server tailscale rename` lasts only until the server
 restarts. Only your own Tailscale identity is admitted. The enrolled identity and Rex's sessions are
-kept in the Managed home (`~/.local/state/rex`), so they survive Box
+kept in the Managed home (`~/.local/state/rex`), so they survive container
 replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
 and restart the server, or run `rex server tailscale logout` to remove the
 device as well.
 
-`sqrbx-update` does not upgrade Rex. Every Box replacement (for example an image
+`sqrbx-update` does not upgrade Rex. Every container replacement (for example an image
 upgrade) reinstalls the current stable release.
 
 ## Keyboard shortcuts
@@ -371,7 +371,7 @@ installs absent optional tools; `--apply` updates the installed set only. Naming
 an absent tool explicitly is an install request. Failures are aggregated,
 reported with preserved logs, and return nonzero. Managed-home tools can advance
 in place. Image-tier tools advance only through a newer Squarebox Candidate and
-Box rebuild unless the current Candidate already authorizes the exact release
+container rebuild unless the current Candidate already authorizes the exact release
 asset; an unvetted upstream release is reported but never advertised as applyable.
 Broken version probes and incomplete Yazi, Helix, or Neovim output sets are
 reported as repairs; a failed post-install verification restores prior managed
@@ -386,7 +386,7 @@ Setup and `sqrbx-update` read GitHub release metadata through the GitHub API,
 which allows only 60 unauthenticated requests per hour per IP address. On a
 shared NAT or CI runner, authenticate those requests to avoid HTTP 403 rate
 limits: export `GH_TOKEN` (or `GITHUB_TOKEN`), or run `gh auth login` inside
-the Box. The token is optional, is sent only to the GitHub API, and a rejected
+squarebox. The token is optional, is sent only to the GitHub API, and a rejected
 token falls back to unauthenticated requests.
 
 ### Full rebuild (from the host)
@@ -394,7 +394,7 @@ token falls back to unauthenticated requests.
     sqrbx-rebuild
 
 Resolves the requested published Release, pulls its immutable image digest, and
-replaces the Box. Installations created with `--build` retain that choice and
+replaces squarebox. Installations created with `--build` retain that choice and
 build the matching source instead.
 Your code in ~/squarebox/workspace is safe since it lives on the host. Most
 in-container state (shell history, GitHub auth, SDK toolchains) survives
@@ -405,7 +405,7 @@ Manually installed apt packages are still lost, since the image is rebuilt.
 
 | Survives | Reconciled or lost |
 |----------|--------------------|
-| Workspace code on the host | Selected tmux/Zsh/Fish packages are reconciled into the new Box |
+| Workspace code on the host | Selected tmux/Zsh/Fish packages are reconciled into the new container |
 | Managed home: history, auth, assistant data, mise toolchains | Manually installed, unselected APT packages are lost |
 | Selection state in `/workspace/.squarebox` | Image-tier binaries are replaced by the Candidate digest |
 | Host SSH access (the recorded `SQUAREBOX_FORWARD_SSH_AGENT` or `SQUAREBOX_MOUNT_SSH` opt-in) | Image-managed dotfiles are safely refreshed |
@@ -425,7 +425,7 @@ Open this repo in VS Code with the
 or launch it in [GitHub Codespaces](https://github.com/features/codespaces).
 The included `.devcontainer/devcontainer.json` builds the full **squarebox** image
 automatically and mounts the cloned repository at `/workspace`, matching setup
-and Selection state. A per-Box named volume, derived from the stable
+and Selection state. A per-container named volume, derived from the stable
 Dev Container identity, mounts at `/home/dev` so authentication, history, and
 mise toolchains survive container rebuilds without being shared across
 unrelated workspaces.
@@ -456,7 +456,7 @@ ports remain bound to loopback by default.
 
 sqrbx-uninstall
 
-Removes the recorded Box, owned image reference, and shell integration but **keeps**
+Removes the recorded container, owned image reference, and shell integration but **keeps**
 the install directory/Workspace and Managed-home volume
 (shell history, gh auth, mise toolchains) so your code and per-user state are
 safe by default. Pass `--purge` to remove the Managed home and recorded install
