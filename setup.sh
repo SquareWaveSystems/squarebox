@@ -740,13 +740,18 @@ _install_npm_assistant_inner() {
 	mise reshim >/dev/null 2>&1 || true
 }
 
+# Usage: install_npm_assistant <command> <label> <package> <ensure-node command...>
+# Node.js is ensured only when an install is needed: an Observed assistant
+# must not trigger an SDK install during reconciliation.
 install_npm_assistant() {
 	local cmd="$1" label="$2" package="$3"
+	shift 3
 	if _sb_command_usable "$cmd" && mise where "npm:${package}" >/dev/null 2>&1 \
 		&& { ! $SB_RERUN || $SB_RECONCILE; }; then
 		echo "${label} already installed, skipping."
 		return 0
 	fi
+	"$@" || return 1
 	run_with_spinner "Installing/updating ${label} (via mise)..." \
 		_install_npm_assistant_inner "$package" || return 1
 	_squarebox_mise_activate
@@ -754,23 +759,20 @@ install_npm_assistant() {
 }
 
 install_copilot() {
-	ensure_node_major_for_npm 22 || return 1
-	install_npm_assistant copilot "GitHub Copilot CLI" @github/copilot
+	install_npm_assistant copilot "GitHub Copilot CLI" @github/copilot \
+		ensure_node_major_for_npm 22
 }
 
 install_gemini() {
-	ensure_node_for_npm || return 1
-	install_npm_assistant gemini "Google Gemini CLI" @google/gemini-cli
+	install_npm_assistant gemini "Google Gemini CLI" @google/gemini-cli ensure_node_for_npm
 }
 
 install_codex() {
-	ensure_node_for_npm || return 1
-	install_npm_assistant codex "OpenAI Codex CLI" @openai/codex
+	install_npm_assistant codex "OpenAI Codex CLI" @openai/codex ensure_node_for_npm
 }
 
 install_pi() {
-	ensure_node_for_npm || return 1
-	install_npm_assistant pi "Pi Coding Agent" @earendil-works/pi-coding-agent
+	install_npm_assistant pi "Pi Coding Agent" @earendil-works/pi-coding-agent ensure_node_for_npm
 }
 
 install_omp() {
