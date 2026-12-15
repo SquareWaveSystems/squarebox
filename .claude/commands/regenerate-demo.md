@@ -19,8 +19,8 @@ If VHS is not installed, install it before proceeding. On macOS: `brew install v
    - Git identity prompts
    - GitHub CLI auth
    - AI coding assistant selection
-   - Text editor (including Helix), default-editor, and TUI selection
-   - Multiplexer and shell selection
+   - Text editor (including Helix and TTT), default-editor, and TUI selection
+   - Multiplexer (including Rex) and shell selection
    - SDK selection (Node.js, Python, Go, .NET, Rust)
 
 3. If the user wants to change the recording settings (dimensions, theme, timing), update `demo/demo.tape`.
@@ -30,6 +30,15 @@ If VHS is not installed, install it before proceeding. On macOS: `brew install v
    vhs demo/demo.tape
    ```
    This produces `demo/squarebox-setup.gif`.
+
+   Tape gotchas, already handled in the current files:
+   - Toggle `gum choose` items with `x`: gum 2.x no longer toggles on Space.
+   - `Wait+Screen` reads the buffer from the top of scrollback, so prompts
+     drawn after the screen scrolls are invisible to it. `vhs_reserve` in
+     `setup-demo.sh` scrolls ahead and drops scrollback before each menu;
+     call it before any new prompt the tape waits on.
+   - `setup-demo.sh` unsets desktop-theme `GUM_*`/`BACKGROUND`/`FOREGROUND`
+     variables (Omarchy exports them) so the recording uses gum defaults.
 
 5. Verify the output looks correct by checking the file size and extracting a few sample frames with ffmpeg if available.
 
