@@ -41,6 +41,7 @@ optional follow-up run.
 - [ ] Docker daemon unavailable during uninstall produces a clear nonzero partial-cleanup result
 - [ ] Rex: select `rex`, answer yes to Tailscale, complete the sign-in from `rex server status`, attach from the Rex Mac app over the tailnet, rebuild, and confirm it reattaches without signing in again; delete `~/.squarebox-rex-tailscale`, restart squarebox, and confirm the device is unreachable
 - [ ] Rex device name: write a name to the first line of `~/.squarebox-rex-tailscale`, restart squarebox, and confirm the tailnet device takes that name and keeps it across a second restart
+- [ ] Rex machine identity: with Rex serving over Tailscale, replace the container (image update or `--force-recreate`) and confirm `rex server status` shows Tailscale running without a new sign-in and `~/.local/state/rex/machines/` gained no new directory
 
 ## Candidate promotion
 

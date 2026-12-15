@@ -311,7 +311,9 @@ Squarebox passes that name to Rex at every start. Rex has no other persistent
 name setting, so `rex server tailscale rename` lasts only until the server
 restarts. Only your own Tailscale identity is admitted. The enrolled identity and Rex's sessions are
 kept in the Managed home (`~/.local/state/rex`), so they survive container
-replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
+replacement. Rex keys them to the machine ID, which squarebox keeps in
+`~/.squarebox-machine-id` and restores at every start. Under rootless Podman
+squarebox can't restore it, so expect to sign in again after a replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
 and restart the server, or run `rex server tailscale logout` to remove the
 device as well.
 

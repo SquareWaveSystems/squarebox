@@ -75,7 +75,21 @@ tailnet device name, so the marker's optional first line names the device: when
 it is a single DNS label, the entrypoint adds `--tailscale-hostname` with it;
 otherwise it warns and keeps Rex's default `rex`. Setup creates the marker
 only when it is absent, so re-confirming the opt-in keeps the name. The enrolled node
-identity persists in `~/.local/state/rex` in the Managed home. Squarebox never
+identity persists in `~/.local/state/rex` in the Managed home.
+
+Rex keeps that state per machine, keyed from `/etc/machine-id`. The image
+ships that file empty, and Rex's `systemd` dependency writes a random ID each
+time reconciliation reinstalls Rex, so every replaced container looked like a new
+machine: Rex started fresh state under `~/.local/state/rex/machines/<id>/` with
+a signed-out node. The entrypoint therefore keeps one machine ID per Managed
+home in `~/.squarebox-machine-id`. Before reconciliation it writes the saved
+ID to `/etc/machine-id`. On the first start it adopts a valid existing ID (for
+example a host bind mount) or generates one, then saves it. Root reads the
+saved file only after refusing a symlink, and writes it only through the
+privilege drop. A read-only `/etc/machine-id` is left as it is. The
+unprivileged entrypoint path (rootless Podman, `--user`) cannot write
+`/etc/machine-id`, so it does not keep the ID; there a replaced container still needs
+a new Tailscale sign-in. Squarebox never
 passes `--allow-anonymous`, `--tailscale-allow-tailnet-members`, or a TCP
 listener. A symlinked marker is refused, and a start failure is reported but
 never blocks squarebox.

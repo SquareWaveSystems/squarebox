@@ -16,6 +16,17 @@
   join the tailnet under a name that says where it runs instead of reverting
   to `rex` (which Tailscale then suffixes as `rex-1`, `rex-2` when there are
   several). Re-running setup no longer empties the marker.
+
+### Fixed
+
+- Rex stays signed in to Tailscale across container replacement. The image's empty
+  `/etc/machine-id` was filled with a random ID at every reconcile, so Rex
+  treated each new container as a new machine and started a signed-out node. The
+  entrypoint now keeps one machine ID per Managed home
+  (`~/.squarebox-machine-id`) and restores it before reconciliation. The first
+  start after upgrading saves the current ID, so an install that already needed to
+  sign in again does so once more. Rootless Podman can't write
+  `/etc/machine-id` and is unchanged.
 - `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
   personal Bash aliases, functions, and exports survive dotfile refreshes and
   container replacement.
