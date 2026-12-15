@@ -159,6 +159,58 @@ reconcile_box_as_current_user() {
 	fi
 }
 
+# /etc/machine-id lives in the disposable container filesystem and the image ships it
+# empty, so packages that need one (systemd, pulled in by Rex) generate a random
+# ID at every container-tier reconcile. Rex keeps its state, including the enrolled
+# Tailscale node, per machine, so each replaced container looked like a new machine
+# with a signed-out node (ADR 0012). Keep one ID per Managed home instead: write
+# the saved ID to /etc/machine-id before reconciliation, or on first start
+# adopt a valid existing ID (for example a host bind mount) or generate one,
+# and save it. The saved file is read with -L first so root never follows a
+# Managed-home symlink, and it is written through the privilege-drop prefix
+# ("$@") so root never writes into the Managed home. An unwritable
+# /etc/machine-id (a read-only bind mount) is kept as is. Never fails the container start.
+machine_id_valid() {
+	[[ "$1" =~ ^[0-9a-f]{32}$ ]] && [ "$1" != 00000000000000000000000000000000 ]
+}
+
+ensure_machine_id() {
+	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
+	local saved_file="$managed_home/.squarebox-machine-id"
+	local etc_file="${SQUAREBOX_MACHINE_ID_FILE:-/etc/machine-id}"
+	local saved="" current="" id="" uuid="" save=true
+	if [ -L "$saved_file" ]; then
+		echo "squarebox: ignoring saved machine ID because it is a symlink: $saved_file" >&2
+		save=false
+	elif [ -f "$saved_file" ]; then
+		IFS= read -r -n 64 saved < "$saved_file" || true
+		if machine_id_valid "$saved"; then save=false; else saved=""; fi
+	fi
+	if [ -f "$etc_file" ]; then
+		IFS= read -r -n 64 current < "$etc_file" || true
+	fi
+	if [ -n "$saved" ]; then
+		id="$saved"
+	elif machine_id_valid "$current"; then
+		id="$current"
+	else
+		IFS= read -r uuid < /proc/sys/kernel/random/uuid || true
+		id="${uuid//-/}"
+		if ! machine_id_valid "$id"; then
+			echo "squarebox: could not generate a machine ID; leaving $etc_file unchanged" >&2
+			return 0
+		fi
+	fi
+	if [ "$id" != "$current" ] && ! { printf '%s\n' "$id" > "$etc_file"; } 2>/dev/null; then
+		echo "squarebox: $etc_file is not writable; keeping its machine ID" >&2
+		save=false
+	fi
+	if $save && ! "$@" /bin/sh -c 'umask 022 && printf "%s\n" "$1" > "$2"' sh "$id" "$saved_file" 2>/dev/null; then
+		echo "squarebox: could not save the machine ID to $saved_file" >&2
+	fi
+	return 0
+}
+
 # Rex is a session server for the Rex Mac/iOS apps (ADR 0012). When it is
 # selected and observed, start the current user's personal server so clients
 # can attach as soon as squarebox is up. Without the opt-in marker it listens only
@@ -256,6 +308,9 @@ if [ "$(id -u)" = "0" ]; then
 	# updates reach upgraded containers — issue #89. Done as root, before the
 	# privilege drop, so refreshed files can be chowned to the resolved dev user.
 	/usr/local/lib/squarebox/refresh-dotfiles.sh "$PUID:$PGID"
+
+	# Before reconciliation, so packages installed there keep this ID.
+	ensure_machine_id setpriv --reuid "$PUID" --regid "$PGID" --init-groups --
 
 	if box_reconcile_needed; then
 		echo "squarebox: reconciling saved container-tier selections..."
