@@ -620,7 +620,9 @@ limits_env "$SQUAREBOX_DIR/uninstall.sh" --yes >/dev/null
 # overlap host files the host executes, even through a symlink.
 export HOME="$TMP/guard-home"; mkdir -p "$HOME/.config" "$HOME/projects"
 ln -s "$HOME" "$TMP/guard-home-link"
-for workspace in "$TMP" "$TMP/guard-home-link" "$HOME/.config/code" "$HOME/guard-install/dotfiles" /etc/squarebox; do
+for workspace in "$TMP" "$TMP/guard-home-link" "$HOME/.config/code" "$HOME/guard-install/dotfiles" \
+  "$HOME/bin/tool" "$HOME/Library/LaunchAgents" /etc/squarebox \
+  /opt/homebrew/bin /Library/LaunchAgents /System/Library/Frameworks '/Applications/Squarebox Guard Test.app'; do
   rm -rf "$HOME/guard-install"
   set +e
   SQUAREBOX_DIR="$HOME/guard-install" SQUAREBOX_WORKSPACE="$workspace" "$ROOT/install.sh" </dev/null >"$TMP/guard.out" 2>&1
@@ -660,6 +662,13 @@ MOCK_UNAME_S=Darwin guard_reason "$service_home" /VAR/LIB/SQUAREBOX-GUARD-TEST-H
 MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/.SSH" | grep -q 'hidden configuration directory'
 MOCK_UNAME_S=Darwin guard_reason "$service_home" /USR/local/bin | grep -q 'system directory /usr'
 test -z "$(MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/Projects")"
+# ~/bin and ~/Library are host-executed locations, matched without regard to
+# case (macOS's default file systems fold case), even under a home in a system
+# directory.
+guard_reason "$service_home" "$service_home/bin/tool" | grep -q 'whose contents the host runs'
+guard_reason "$service_home" "$service_home/Library/LaunchAgents" | grep -q 'whose contents the host runs'
+guard_reason "$service_home" "$service_home/BIN" | grep -q 'whose contents the host runs'
+guard_reason "$service_home" "$service_home/LIBRARY" | grep -q 'whose contents the host runs'
 # Git Bash refuses Windows directories whose contents the host runs, in
 # either direction of overlap, and accepts ordinary user directories.
 win_root="$TMP/guard-windows"; win_home="$win_root/Users/me"

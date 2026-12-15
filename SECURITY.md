@@ -400,12 +400,16 @@ directly (`SQUAREBOX_WORKSPACE` or `-WorkspaceDir`), after resolving symlinks:
   `sqrbx-rebuild` runs on the host;
 - a path inside a hidden directory of your home (such as `~/.config` or
   `~/.ssh`);
+- a path inside `~/bin` (which the default `~/.profile` on Ubuntu adds to
+  `PATH`) or `~/Library` (including `~/Library/LaunchAgents`);
 - on Windows, a path inside `AppData`, or one that contains or lies inside
   your PowerShell profile directory (`Documents\PowerShell`, including its
   `Modules` and `Scripts`, or `Documents\WindowsPowerShell` from Git Bash);
 - on Linux and macOS, a path inside a system directory such as `/etc`, `/usr`,
-  or `/var/lib`; on Windows, a path that contains or lies inside the Windows,
-  Program Files, or ProgramData directory.
+  or `/var/lib`, inside `/opt` (which can hold a user-owned `/opt/homebrew`),
+  or inside a macOS directory such as `/Library`, `/System`, or
+  `/Applications`; on Windows, a path that contains or lies inside the
+  Windows, Program Files, or ProgramData directory.
 
 On Windows and macOS the comparison ignores case, matching their default file
 systems.

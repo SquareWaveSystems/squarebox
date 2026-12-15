@@ -258,11 +258,14 @@ function Get-UnsafeWorkspaceReason([string]$Path) {
         $first = $workspace.Substring($userHomeResolved.TrimEnd([char[]]@('\', '/')).Length).TrimStart([char[]]@('\', '/')).Split([char[]]@('\', '/'))[0]
         if ($first.StartsWith('.')) { return "it is inside the hidden configuration directory $first in your home" }
         if ($IsWindows -and [string]::Equals($first, 'AppData', [StringComparison]::OrdinalIgnoreCase)) { return 'it is inside AppData' }
+        if ([string]::Equals($first, 'bin', [StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($first, 'Library', [StringComparison]::OrdinalIgnoreCase)) {
+            return "it is inside ~/$first, whose contents the host runs"
+        }
     }
     # A home directory can itself live under a listed system directory (for
     # example /var/lib/jenkins); its non-hidden subdirectories are the user's.
     if (-not $IsWindows -and -not $inHome) {
-        foreach ($system in @('/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/private/etc', '/proc', '/run', '/sbin', '/sys', '/usr', '/var/lib', '/var/run', '/var/spool')) {
+        foreach ($system in @('/Applications', '/Library', '/System', '/bin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/opt', '/private/etc', '/proc', '/run', '/sbin', '/sys', '/usr', '/var/lib', '/var/run', '/var/spool')) {
             if (Test-PathWithin $workspace $system) { return "it is inside the system directory $system" }
         }
     }
