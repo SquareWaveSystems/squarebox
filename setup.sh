@@ -703,40 +703,81 @@ ai_choice=$(join_csv "${supported_ai[@]}")
 # must observe them before deciding whether a successful install can be reused.
 _squarebox_mise_activate
 
+# A mise shim outlives the tool behind it: when `node = "latest"` moves to a
+# new Node.js, packages that `npm install -g` put under the old version vanish
+# from the active toolset while their shim stays on PATH, and running it fails
+# with "No version is set for shim". Only a command that resolves outside the
+# shims directory, or that mise can still resolve, counts as Observed.
+_sb_command_usable() {
+	local cmd="$1" resolved shims
+	resolved=$(command -v "$cmd" 2>/dev/null) || return 1
+	resolved=$(readlink -f "$resolved" 2>/dev/null || printf '%s' "$resolved")
+	# _squarebox_mise_activate always adds the Managed-home shims directory;
+	# mise itself may use another one.
+	for shims in "$HOME/.local/share/mise/shims" \
+		"${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"; do
+		shims=$(readlink -f "$shims" 2>/dev/null || printf '%s' "$shims")
+		case "$resolved" in
+			"$shims"/*) mise which "$cmd" >/dev/null 2>&1; return ;;
+		esac
+	done
+	return 0
+}
+
+# npm-hosted assistants are mise `npm:` tools, installed into their own prefix
+# instead of the active Node.js's global packages, so they survive Node.js
+# upgrades. mise skips lifecycle scripts for `npm:` tools by default, which
+# keeps the `--ignore-scripts` posture Pi's upstream recommends.
+_install_npm_assistant_inner() {
+	local package="$1"
+	mise use -g "npm:${package}" || return 1
+	# Drop a copy that an earlier Squarebox put in the active Node.js's global
+	# packages, so the shim resolves to exactly one install.
+	if npm ls -g --depth=0 "$package" >/dev/null 2>&1; then
+		npm uninstall -g --silent "$package" >/dev/null 2>&1 \
+			|| echo "Warning: could not remove the legacy npm global copy of $package" >&2
+	fi
+	mise reshim >/dev/null 2>&1 || true
+}
+
+install_npm_assistant() {
+	local cmd="$1" label="$2" package="$3"
+	if _sb_command_usable "$cmd" && mise where "npm:${package}" >/dev/null 2>&1 \
+		&& { ! $SB_RERUN || $SB_RECONCILE; }; then
+		echo "${label} already installed, skipping."
+		return 0
+	fi
+	run_with_spinner "Installing/updating ${label} (via mise)..." \
+		_install_npm_assistant_inner "$package" || return 1
+	_squarebox_mise_activate
+	_sb_command_usable "$cmd"
+}
+
 install_copilot() {
-	if command -v copilot &>/dev/null && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "GitHub Copilot CLI already installed, skipping."; return 0; fi
 	ensure_node_major_for_npm 22 || return 1
-	run_with_spinner "Installing/updating GitHub Copilot CLI..." npm install -g --silent @github/copilot || return 1
-	command -v copilot >/dev/null 2>&1
+	install_npm_assistant copilot "GitHub Copilot CLI" @github/copilot
 }
 
 install_gemini() {
-	if command -v gemini &>/dev/null && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "Google Gemini CLI already installed, skipping."; return 0; fi
 	ensure_node_for_npm || return 1
-	run_with_spinner "Installing/updating Google Gemini CLI..." npm install -g --silent @google/gemini-cli || return 1
-	command -v gemini >/dev/null 2>&1
+	install_npm_assistant gemini "Google Gemini CLI" @google/gemini-cli
 }
 
 install_codex() {
-	if command -v codex &>/dev/null && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "OpenAI Codex CLI already installed, skipping."; return 0; fi
 	ensure_node_for_npm || return 1
-	run_with_spinner "Installing/updating OpenAI Codex CLI..." npm install -g --silent @openai/codex || return 1
-	command -v codex >/dev/null 2>&1
+	install_npm_assistant codex "OpenAI Codex CLI" @openai/codex
 }
 
 install_pi() {
-	if command -v pi &>/dev/null && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "Pi Coding Agent already installed, skipping."; return 0; fi
 	ensure_node_for_npm || return 1
-	# --ignore-scripts is the upstream-recommended install flag (see pi.dev).
-	run_with_spinner "Installing/updating Pi Coding Agent..." npm install -g --silent --ignore-scripts @earendil-works/pi-coding-agent || return 1
-	command -v pi >/dev/null 2>&1
+	install_npm_assistant pi "Pi Coding Agent" @earendil-works/pi-coding-agent
 }
 
 install_omp() {
-	if command -v omp &>/dev/null && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "Oh My Pi already installed, skipping."; return 0; fi
+	if _sb_command_usable omp && { ! $SB_RERUN || $SB_RECONCILE; }; then echo "Oh My Pi already installed, skipping."; return 0; fi
 	run_with_spinner "Installing/updating Oh My Pi (via mise)..." mise use -g github:can1357/oh-my-pi || return 1
 	_squarebox_mise_activate
-	command -v omp >/dev/null 2>&1
+	_sb_command_usable omp
 }
 
 install_claude() {
@@ -752,13 +793,7 @@ install_claude() {
 
 ai_command_present() {
 	case "$1" in
-		claude) command -v claude >/dev/null 2>&1 ;;
-		copilot) command -v copilot >/dev/null 2>&1 ;;
-		gemini) command -v gemini >/dev/null 2>&1 ;;
-		codex) command -v codex >/dev/null 2>&1 ;;
-		opencode) command -v opencode >/dev/null 2>&1 ;;
-		pi) command -v pi >/dev/null 2>&1 ;;
-		omp) command -v omp >/dev/null 2>&1 ;;
+		claude|copilot|gemini|codex|opencode|pi|omp) _sb_command_usable "$1" ;;
 		*) return 1 ;;
 	esac
 }

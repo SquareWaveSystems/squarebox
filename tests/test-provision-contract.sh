@@ -8,10 +8,10 @@ ok() { PASS=$((PASS + 1)); printf 'ok %d - %s\n' "$((PASS + FAIL))" "$1"; }
 not_ok() { FAIL=$((FAIL + 1)); printf 'not ok %d - %s\n' "$((PASS + FAIL))" "$1"; }
 assert() { if "$@"; then ok "$*"; else not_ok "$*"; fi; }
 
-assert grep -q 'npm install -g --silent @github/copilot' "$ROOT/setup.sh"
+assert grep -Fq 'install_npm_assistant copilot "GitHub Copilot CLI" @github/copilot' "$ROOT/setup.sh"
 assert grep -q 'ensure_node_major_for_npm 22' "$ROOT/setup.sh"
 assert grep -Fq 'mise use -g github:can1357/oh-my-pi' "$ROOT/setup.sh"
-assert grep -Fq 'command -v omp >/dev/null 2>&1' "$ROOT/setup.sh"
+assert grep -Fq '_sb_command_usable omp' "$ROOT/setup.sh"
 assert grep -Fq 'claude|copilot|gemini|codex|opencode|pi|omp)' "$ROOT/setup.sh"
 assert grep -Fq 'ai_choice="claude,copilot,gemini,codex,opencode,pi,omp"' "$ROOT/setup.sh"
 if grep -Eq '@githubnext|github-copilot-cli' "$ROOT/setup.sh"; then
