@@ -166,15 +166,34 @@ reconcile_box_as_current_user() {
 # --tailscale, which Rex must receive at every start (a restarted server reverts
 # to its start flags); the enrolled tsnet identity persists in the Managed home.
 # The marker is tested with -L first so root never follows a Managed-home
-# symlink. A start failure is reported but never blocks the Box.
+# symlink. An optional first line names the tailnet device; Rex has no other
+# persistent hostname setting, so without it every start re-registers the node
+# as Rex's default `rex`. Only one bounded line is read, and a name that is not
+# a single DNS label is ignored with a warning (Tailscale stays on). A start
+# failure is reported but never blocks the Box.
+rex_tailscale_hostname_valid() {
+	[[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]
+}
+
 rex_server_args() {
 	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
 	local marker="$managed_home/.squarebox-rex-tailscale"
+	local name=""
 	REX_SERVER_ARGS=(server start --log-format text)
 	if [ -L "$marker" ]; then
 		echo "squarebox: ignoring Rex Tailscale marker because it is a symlink: $marker" >&2
 	elif [ -f "$marker" ]; then
 		REX_SERVER_ARGS+=(--tailscale)
+		IFS= read -r -n 128 name < "$marker" || true
+		name="${name#"${name%%[![:space:]]*}"}"
+		name="${name%"${name##*[![:space:]]}"}"
+		if [ -z "$name" ]; then
+			:
+		elif rex_tailscale_hostname_valid "$name"; then
+			REX_SERVER_ARGS+=(--tailscale-hostname "$name")
+		else
+			echo "squarebox: ignoring Rex Tailscale device name in $marker: not a single DNS label (letters, digits, hyphens; at most 63)" >&2
+		fi
 	fi
 }
 

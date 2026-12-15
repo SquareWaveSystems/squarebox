@@ -296,8 +296,20 @@ rex server status        # first time only: open the sign-in link it shows
 rex server tailscale pair  # QR code for pairing a phone
 ```
 
-The Box joins your tailnet as the device `rex` (the default name). Only your own
-Tailscale identity is admitted. The enrolled identity and Rex's sessions are
+The Box joins your tailnet as the device `rex` by default. Every Rex server
+uses that default, so with several of them Tailscale renames the extra ones to
+`rex-1`, `rex-2` and so on. To give this Box a name that says where it runs,
+put the name on the first line of the marker (one DNS label: letters, digits
+and hyphens, at most 63 characters):
+
+```bash
+echo tower-squarebox-rex > ~/.squarebox-rex-tailscale
+rex server stop; rex server start --tailscale --tailscale-hostname tower-squarebox-rex
+```
+
+The Box passes that name to Rex at every start. Rex has no other persistent
+name setting, so `rex server tailscale rename` lasts only until the server
+restarts. Only your own Tailscale identity is admitted. The enrolled identity and Rex's sessions are
 kept in the Managed home (`~/.local/state/rex`), so they survive Box
 replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
 and restart the server, or run `rex server tailscale logout` to remove the

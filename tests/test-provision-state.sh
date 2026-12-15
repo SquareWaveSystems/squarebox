@@ -214,6 +214,26 @@ PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
 assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale' ]" \
 	"the Managed-home marker opts the Rex server into Tailscale"
 : > "$REX_CALLS"
+printf '  tower-squarebox-rex \r\nignored second line\n' > "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale --tailscale-hostname tower-squarebox-rex' ]" \
+	"the marker's first line names the Rex tailnet device"
+: > "$REX_CALLS"
+printf 'bad name;rm -rf /\n' > "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale' ] && grep -q 'not a single DNS label' '$TMP/rex-start.err'" \
+	"an invalid Rex device name is ignored with a warning and Tailscale stays on"
+: > "$REX_CALLS"
+printf -- '-rex\n' > "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale' ]" \
+	"a Rex device name with a leading hyphen is never passed as a flag"
+: > "$REX_CALLS"
+printf '%064d\n' 0 > "$HOME_DIR/.squarebox-rex-tailscale"
+PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
+assert_true "[ \"\$(cat '$REX_CALLS')\" = 'server start --log-format text --tailscale' ]" \
+	"a Rex device name longer than 63 characters is ignored"
+: > "$REX_CALLS"
 rm -f "$HOME_DIR/.squarebox-rex-tailscale"
 ln -s "$TMP/elsewhere" "$HOME_DIR/.squarebox-rex-tailscale"
 PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"

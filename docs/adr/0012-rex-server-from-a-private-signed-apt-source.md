@@ -70,7 +70,11 @@ explicit opt-in: setup asks for it interactively and records the answer as the
 Managed-home marker `~/.squarebox-rex-tailscale`. Cancelling that prompt leaves
 the marker unchanged and still commits the multiplexer Selection. When that marker is present,
 the entrypoint adds `--tailscale`. Rex requires this flag at every start,
-because a restarted server reverts to its start flags. The enrolled node
+because a restarted server reverts to its start flags. The same applies to the
+tailnet device name, so the marker's optional first line names the device: when
+it is a single DNS label, the entrypoint adds `--tailscale-hostname` with it;
+otherwise it warns and keeps Rex's default `rex`. Setup creates the marker
+only when it is absent, so re-confirming the opt-in keeps the name. The enrolled node
 identity persists in `~/.local/state/rex` in the Managed home. Squarebox never
 passes `--allow-anonymous`, `--tailscale-allow-tailnet-members`, or a TCP
 listener. A symlinked marker is refused, and a start failure is reported but

@@ -672,6 +672,15 @@ assert_true "[ -f '$REX_SUCCESS_CASE/home/.squarebox-rex-tailscale' ]" \
 assert_true "grep -Eq '^apt-get install -y -qq --allow-downgrades .*/rex_' '$REX_SUCCESS_CASE/apt.calls' && grep -qx 'apt-mark hold rex' '$REX_SUCCESS_CASE/apt.calls'" \
 	"the vendor Rex replaces and is held against the same-named archive package"
 
+# Re-confirming the Tailscale opt-in keeps a device name already in the marker.
+REX_NAMED_CASE="$TMP/rex-tailscale-named"
+mkdir -p "$REX_NAMED_CASE/home"
+printf 'tower-squarebox-rex\n' > "$REX_NAMED_CASE/home/.squarebox-rex-tailscale"
+run_selected_section multiplexers rex "$REX_NAMED_CASE"
+rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
+assert_true "[ \"\$(cat '$REX_NAMED_CASE/setup.rc')\" -eq 0 ] && [ \"\$(cat '$REX_NAMED_CASE/home/.squarebox-rex-tailscale')\" = tower-squarebox-rex ]" \
+	"re-confirming Rex Tailscale keeps the marker's device name"
+
 # An unheld `rex` (Debian's Perl Rex from the archive) is not the vendor server.
 REX_ARCHIVE_CASE="$TMP/rex-archive-package"
 printf '#!/bin/bash\nexit 0\n' > "$FIXTURE_BIN/rex"

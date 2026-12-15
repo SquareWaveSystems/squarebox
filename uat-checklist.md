@@ -40,6 +40,7 @@ optional follow-up run.
 - [ ] Purge refuses an unrelated directory/container/image/volume with a colliding name
 - [ ] Docker daemon unavailable during uninstall produces a clear nonzero partial-cleanup result
 - [ ] Rex: select `rex`, answer yes to Tailscale, complete the sign-in from `rex server status`, attach from the Rex Mac app over the tailnet, rebuild, and confirm it reattaches without signing in again; delete `~/.squarebox-rex-tailscale`, restart the Box, and confirm the device is unreachable
+- [ ] Rex device name: write a name to the first line of `~/.squarebox-rex-tailscale`, restart the Box, and confirm the tailnet device takes that name and keeps it across a second restart
 
 ## Candidate promotion
 
