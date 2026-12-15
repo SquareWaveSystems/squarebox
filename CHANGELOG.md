@@ -11,6 +11,11 @@
   `apt upgrade` cannot swap in the archive's unrelated `rex`, and a vendor
   outage never stops a Box from starting. It is started with the Box and is
   socket-only unless you opt in to serving it over Tailscale (ADR 0012).
+- Rex tailnet device name: the first line of `~/.squarebox-rex-tailscale`, if
+  any, is passed as `--tailscale-hostname` at every Box start, so a Box can
+  join the tailnet under a name that says where it runs instead of reverting
+  to `rex` (which Tailscale then suffixes as `rex-1`, `rex-2` when there are
+  several). Re-running setup no longer empties the marker.
 - `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
   personal Bash aliases, functions, and exports survive dotfile refreshes and
   Box replacement.

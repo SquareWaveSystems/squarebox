@@ -2050,10 +2050,15 @@ configure_rex_tailscale() {
 		[[ "$answer" =~ ^[Yy] ]] && want=true
 	fi
 	if $want; then
-		: > "$marker" || return 1
+		# Keep an existing marker as is: its optional first line names the
+		# tailnet device, and re-confirming must not erase that name.
+		[ -f "$marker" ] || : > "$marker" || return 1
 		echo "Rex Tailscale enabled. Start or restart the server with:"
 		echo "  rex server stop; rex server start --tailscale"
 		echo "then open the sign-in link shown by 'rex server status' (first time only)."
+		echo "To name the tailnet device (default: rex), put the name on the first line of"
+		echo "  $marker"
+		echo "and add --tailscale-hostname <name> when restarting by hand."
 	elif [ -f "$marker" ]; then
 		rm -f -- "$marker" || return 1
 		echo "Rex Tailscale disabled; it takes effect when the server next starts."
