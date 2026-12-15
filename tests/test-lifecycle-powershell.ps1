@@ -269,7 +269,8 @@ try {
         Assert-True ($null -eq (Get-UnsafeWorkspaceReason $path)) "Workspace guard rejected safe path '$path'"
     }
     $unsafe = @($guardRoot, $UserHome, $InstallDir, (Join-Path $InstallDir 'dotfiles'), (Join-Path $UserHome '.config'),
-        (Join-Path $UserHome '.config/fish'), $profileDirectory, (Join-Path $profileDirectory 'Modules'),
+        (Join-Path $UserHome '.config/fish'), (Join-Path $UserHome 'bin/tool'), (Join-Path $UserHome 'Library/LaunchAgents'),
+        (Join-Path $UserHome 'BIN'), $profileDirectory, (Join-Path $profileDirectory 'Modules'),
         (Join-Path $profileDirectory 'Scripts'))
     if ($IsWindows) {
         $unsafe += @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:ProgramFiles 'tool'),
@@ -279,7 +280,8 @@ try {
         $unsafe += @($UserHome.ToUpperInvariant(), (Join-Path $UserHome '.CONFIG'), '/USR/local/bin')
     }
     if (-not $IsWindows) {
-        $unsafe += @('/etc/squarebox', '/var/lib/docker')
+        $unsafe += @('/etc/squarebox', '/var/lib/docker', '/opt/homebrew/bin', '/Library/LaunchAgents',
+            '/System/Library/Frameworks', '/Applications/Squarebox Guard Test.app')
         $link = Join-Path $guardRoot 'home-link'
         [void](New-Item -ItemType SymbolicLink -Path $link -Target $UserHome)
         $unsafe += $link

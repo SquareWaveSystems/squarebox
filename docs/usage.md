@@ -58,7 +58,7 @@ Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `SQUAREBOX_DIR` | `~/squarebox` | Install location (repo + workspace). Point at durable storage on hosts where `$HOME` is volatile — e.g. Unraid `/mnt/user/appdata/squarebox`. |
-| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host path mounted as `/workspace`. Must be a dedicated project directory: the installer refuses one that contains your home or the install directory, or sits in a hidden home directory or system directory. See [Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents). |
+| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host path mounted as `/workspace`. Must be a dedicated project directory: the installer refuses one that contains your home or the install directory, or sits in a hidden home directory, `~/bin`, `~/Library`, or a system directory (including `/opt` and the macOS `/Library`, `/System`, and `/Applications`). See [Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents). |
 | `SQUAREBOX_TAG` | latest published stable | Published Release to install (for example `v1.2.1`). Tags use `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is not published. |
 | `SQUAREBOX_IMAGE` | value from `release.json` | Optional image-repository override for development/testing. |
 | `SQUAREBOX_BUILD` | `0` | `1` is equivalent to `--build`. |

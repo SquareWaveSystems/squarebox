@@ -224,11 +224,15 @@ unsafe_workspace_reason() {
 		is_root_state_path "$home" || in_home=1
 		rel="${workspace:${#home}}"; rel="${rel#/}"; first="${rel%%/*}"
 		case "$first" in .*) echo "it is inside the hidden configuration directory ~/$first"; return ;; esac
+		first_cmp="$(printf '%s' "$first" | tr '[:upper:]' '[:lower:]')"
+		case "$first_cmp" in
+			bin|library) echo "it is inside ~/$first, whose contents the host runs"; return ;;
+		esac
 	done
 	# A home directory can itself live under a listed system directory (for
 	# example /var/lib/jenkins); its non-hidden subdirectories are the user's.
 	if [ "$WINDOWS_BASH" != 1 ] && [ "$in_home" = 0 ]; then
-		for system in /bin /boot /dev /etc /lib /lib32 /lib64 /private/etc /proc /run /sbin /sys /usr /var/lib /var/run /var/spool; do
+		for system in /Applications /Library /System /bin /boot /dev /etc /lib /lib32 /lib64 /opt /private/etc /proc /run /sbin /sys /usr /var/lib /var/run /var/spool; do
 			if path_within "$workspace" "$system"; then echo "it is inside the system directory $system"; return; fi
 		done
 	fi
