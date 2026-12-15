@@ -289,6 +289,27 @@ try {
     foreach ($path in $unsafe) {
         Assert-True ($null -ne (Get-UnsafeWorkspaceReason $path)) "Workspace guard accepted unsafe path '$path'"
     }
+    if (-not $IsWindows) {
+        # A link target that uses '..' through a symlinked directory resolves
+        # the '..' against the link target's parent, so the physical Workspace
+        # lands in a hidden home directory even though a lexical '..' collapse
+        # would escape it.
+        [void](New-Item -ItemType Directory -Force (Join-Path $UserHome '.local/share'))
+        [void](New-Item -ItemType Directory -Force (Join-Path $UserHome '.local/keys'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $guardRoot 'ssh') -Target (Join-Path $UserHome '.local/share'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $guardRoot 'work') -Target (Join-Path $guardRoot 'ssh/../keys'))
+        Assert-True ($null -ne (Get-UnsafeWorkspaceReason (Join-Path $guardRoot 'work'))) 'Workspace guard accepted a link whose target uses .. through a symlinked directory into a hidden home directory'
+        # A link target that passes through another symlinked directory into a
+        # hidden home directory resolves physically, mirroring Fedora Atomic's
+        # /home -> var/home layout.
+        $linkHome = Join-Path $guardRoot 'link-home'
+        $linkUserHome = Join-Path $linkHome 'var/home/u'
+        [void](New-Item -ItemType Directory -Force (Join-Path $linkUserHome '.local/bin'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $linkHome 'home') -Target (Join-Path $linkHome 'var/home'))
+        [void](New-Item -ItemType SymbolicLink -Path (Join-Path $linkUserHome 'work') -Target (Join-Path $linkHome 'home/u/.local/bin'))
+        $UserHome = $linkUserHome; $InstallDir = Join-Path $UserHome 'squarebox'
+        Assert-True ($null -ne (Get-UnsafeWorkspaceReason (Join-Path $UserHome 'work'))) 'Workspace guard accepted a link through a symlinked directory into a hidden home directory'
+    }
     # The install directory's own workspace subdirectory is safe even when the
     # install lives under a hidden home directory.
     $InstallDir = Join-Path $UserHome '.local/share/squarebox'

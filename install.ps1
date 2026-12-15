@@ -194,6 +194,48 @@ function Test-SamePath([string]$Left, [string]$Right) {
 # resolved directory, so overlap checks must compare resolved paths.
 function Resolve-HostPath([string]$Path) {
     $full = [IO.Path]::GetFullPath($Path)
+    if (-not $IsWindows) {
+        # Resolve links and '..' physically, one component at a time, so the
+        # comparison matches what the runtime bind-mounts. GetFullPath normalizes
+        # '..' lexically and ResolveLinkTarget returns a normalized target
+        # string, so the walk must consume the raw components instead.
+        $rooted = if ([IO.Path]::IsPathRooted($Path)) { $Path } else { [IO.Path]::Combine([Environment]::CurrentDirectory, $Path) }
+        $work = @($rooted.Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
+        $current = '/'
+        $hops = 0
+        while ($work.Count -gt 0) {
+            $part = $work[0]
+            $work = @($work | Select-Object -Skip 1)
+            if ($part -eq '.') { continue }
+            if ($part -eq '..') {
+                # $current is already physically resolved, so its parent is too;
+                # a physical root stays put, like '..' at the real filesystem root.
+                $parent = [IO.Path]::GetDirectoryName($current.TrimEnd([char[]]@('/')))
+                $current = if ([string]::IsNullOrEmpty($parent) -or $parent -eq '/' -or $parent -eq $current.TrimEnd([char[]]@('/'))) { '/' } else { $parent + '/' }
+                continue
+            }
+            $candidate = [IO.Path]::Combine($current, $part)
+            $item = Get-Item -LiteralPath $candidate -Force -ErrorAction SilentlyContinue
+            if ($null -eq $item) {
+                # A missing tail resolves lexically, as realpath -m does; the
+                # missing component itself belongs to the tail.
+                return [IO.Path]::GetFullPath([IO.Path]::Combine([string[]](@($current, $part) + $work)))
+            }
+            if ($item.LinkTarget) {
+                if (++$hops -gt 40) { return $full }
+                # Splice the raw target (which may itself contain links and '..')
+                # into the front of the work list; a rooted target restarts at /.
+                $target = [string]@($item.LinkTarget)[0]
+                if (-not [IO.Path]::IsPathRooted($target)) { $target = [IO.Path]::Combine($current, $target) }
+                # The spliced components are absolute, so restart the walk at /.
+                $current = '/'
+                $work = @(@($target.Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries)) + $work)
+                continue
+            }
+            $current = $candidate
+        }
+        return [IO.Path]::GetFullPath($current)
+    }
     $root = [IO.Path]::GetPathRoot($full)
     $parts = @($full.Substring($root.Length).Split([char[]]@('\', '/'), [StringSplitOptions]::RemoveEmptyEntries))
     $current = $root

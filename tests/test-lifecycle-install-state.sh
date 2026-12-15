@@ -655,6 +655,21 @@ test -z "$(guard_reason "$service_home" "$service_home/squarebox/workspace")"
 test -z "$(guard_reason "$service_home" "$service_home/projects")"
 guard_reason "$service_home" "$service_home/.ssh" | grep -q 'hidden configuration directory'
 guard_reason "$service_home" /var/lib/docker | grep -q 'system directory /var/lib'
+# A link target that passes through another symlinked directory into a hidden
+# home directory resolves physically, mirroring Fedora Atomic's /home -> var/home.
+link_root="$TMP/guard-link-home"
+mkdir -p "$link_root/var/home/u/.local/bin"
+ln -s "$link_root/var/home" "$link_root/home"
+ln -s "$link_root/home/u/.local/bin" "$link_root/var/home/u/work"
+guard_reason "$link_root/var/home/u" "$link_root/var/home/u/work" | grep -q 'hidden configuration directory'
+# A link target that uses '..' through a symlinked directory resolves the
+# '..' against the link target's parent, so the physical Workspace lands in a
+# hidden home directory even though a lexical '..' collapse would escape it.
+dotdot_home="$TMP/guard-dotdot-home"; dotdot_root="$TMP/guard-dotdot"
+mkdir -p "$dotdot_home/.local/share" "$dotdot_home/.local/keys" "$dotdot_root"
+ln -s "$dotdot_home/.local/share" "$dotdot_root/ssh"
+ln -s "$dotdot_root/ssh/../keys" "$dotdot_root/work"
+guard_reason "$dotdot_home" "$dotdot_root/work" | grep -q 'hidden configuration directory'
 # A root home does not exempt system directories.
 guard_reason / /etc/squarebox | grep -q 'system directory /etc'
 # Default macOS volumes ignore case, so a differently cased path is the same path.
