@@ -1,0 +1,66 @@
+# Opt-in egress filtering for Compose (ADR 0013). Layer it over the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.egress.yml up -d
+# or set COMPOSE_FILE as agent.env.example does. Requires Docker Engine 28 or
+# newer for the isolated gateway.
+#
+# squarebox's only network is internal, so the proxy is its only route out.
+# See SECURITY.md, "Filtering egress", for what this does and does not stop.
+
+services:
+  squarebox:
+    depends_on:
+      egress:
+        condition: service_healthy
+    networks:
+      - egress-inner
+    # Docker answers container names itself; external DNS lookups fail at once.
+    dns: 127.0.0.1
+    environment:
+      SQUAREBOX_EGRESS: ${SQUAREBOX_EGRESS:-allowlist}
+      HTTP_PROXY: http://squarebox-egress:3128
+      HTTPS_PROXY: http://squarebox-egress:3128
+      NO_PROXY: localhost,127.0.0.1,::1
+      http_proxy: http://squarebox-egress:3128
+      https_proxy: http://squarebox-egress:3128
+      no_proxy: localhost,127.0.0.1,::1
+      NODE_USE_ENV_PROXY: "1"
+
+  egress:
+    # The proxy ships in the squarebox image, so both run the same digest.
+    image: ${SQUAREBOX_IMAGE_REF:-ghcr.io/squarewavesystems/squarebox:latest}
+    container_name: ${SQUAREBOX_CONTAINER_NAME:-squarebox}-egress
+    labels:
+      io.squarebox.managed: "true"
+      io.squarebox.install-id: ${SQUAREBOX_INSTALL_ID:-compose-squarebox}
+    restart: unless-stopped
+    entrypoint: /usr/local/lib/squarebox/egress/egress-proxy
+    # audit logs what allowlist would refuse, without refusing it.
+    command: ["-mode", "${SQUAREBOX_EGRESS:-allowlist}", "-operator-list", "/etc/squarebox-egress-allowlist"]
+    healthcheck:
+      test: ["CMD", "/usr/local/lib/squarebox/egress/egress-proxy", "-check"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      start_interval: 1s
+    networks:
+      egress-inner:
+        aliases: [squarebox-egress]
+      egress-outer:
+    volumes:
+      # Mounted into the proxy only. Restart the egress service after editing.
+      - ${SQUAREBOX_EGRESS_ALLOWLIST:-./egress/allowlist.example}:/etc/squarebox-egress-allowlist:ro
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+
+networks:
+  egress-inner:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  egress-outer:

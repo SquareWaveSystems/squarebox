@@ -1,0 +1,80 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: workload
+displayName: squarebox
+description: The squarebox terminal environment in a Docker Sandboxes microVM
+
+capabilities:
+  - type: com.docker.sandbox/sbx@1
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        # Keep in step with egress/default-allowlist; tests/test-egress-policy.sh
+        # compares them.
+        allow:
+          - "github.com"
+          - "api.github.com"
+          - "uploads.github.com"
+          - "codeload.github.com"
+          - "raw.githubusercontent.com"
+          - "objects.githubusercontent.com"
+          - "release-assets.githubusercontent.com"
+          - "archive.ubuntu.com"
+          - "security.ubuntu.com"
+          - "ports.ubuntu.com"
+          - "pkgs.superlogical.com"
+          - "mise.jdx.dev"
+          - "mise-versions.jdx.dev"
+          - "mise.en.dev"
+          - "mise-versions.en.dev"
+          - "tuf-repo-cdn.sigstore.dev"
+          - "nodejs.org"
+          - "go.dev"
+          - "dl.google.com"
+          - "proxy.golang.org"
+          - "sum.golang.org"
+          - "static.rust-lang.org"
+          - "index.crates.io"
+          - "static.crates.io"
+          - "crates.io"
+          - "builds.dotnet.microsoft.com"
+          - "dot.net"
+          - "api.nuget.org"
+          - "registry.npmjs.org"
+          - "pypi.org"
+          - "files.pythonhosted.org"
+          - "claude.ai"
+          - "claude.com"
+          - "platform.claude.com"
+          - "downloads.claude.ai"
+          - "api.anthropic.com"
+          - "*.githubcopilot.com"
+          - "accounts.google.com"
+          - "oauth2.googleapis.com"
+          - "www.googleapis.com"
+          - "generativelanguage.googleapis.com"
+          - "cloudcode-pa.googleapis.com"
+          - "api.openai.com"
+          - "auth.openai.com"
+          - "chatgpt.com"
+          - "opencode.ai"
+          - "models.dev"
+  - type: com.docker.sandbox/credential@1
+    description: Anthropic API access for Claude Code
+    config:
+      service: anthropic
+      phase: runtime
+      apiKey:
+        name: ANTHROPIC_API_KEY
+        proxyManaged: true
+        inject:
+          - domain: api.anthropic.com
+            header: x-api-key
+            format: "%s"
+  - type: com.docker.sandbox/agent-context@1
+    config:
+      filename: AGENTS.md
+      content: |
+        This is squarebox running in a Docker Sandboxes microVM, as the agent user.
+        Run `sqrbx-setup` to choose assistants, SDKs, and editors.
+        Unlisted hosts are blocked; ask the user to allow one on the host.

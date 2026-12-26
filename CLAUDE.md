@@ -67,12 +67,12 @@ Publishable versions are `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is
 excluded so the GitHub Release and OCI aliases share one unambiguous identity.
 
 Both adapters persist effective settings. Rebuild functions locate adjacent
-state and reuse paths/runtime/volume/UID/GID/build/channel/SSH and resource-limit
+state and reuse paths/runtime/volume/UID/GID/build/channel/SSH and resource-limit, and egress
 choices. Uninstallers parse that state, verify resource labels, and refuse
-unrelated fixed-name resources. Writers emit `FORMAT=3`; readers also accept
-`FORMAT=2` (lacks `FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, `CPU_LIMIT`) and
+unrelated fixed-name resources. Writers emit `FORMAT=4`; readers also accept
+`FORMAT=3` (lacks `EGRESS`), `FORMAT=2` (also lacks `FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, `CPU_LIMIT`) and
 `FORMAT=1` (also lacks `MOUNT_SSH`), reading absent fields at their schema
-defaults. See ADR 0010 and ADR 0011 before adding a field.
+defaults. See ADR 0010, ADR 0011, and ADR 0013 before adding a field.
 
 On Windows, the format has an aligned closed field set but native
 PowerShell and Git Bash path/profile values are adapter-native; only the creating
@@ -160,6 +160,13 @@ Squarebox is not a hostile-code sandbox. Passwordless `dpkg`/`install` and relat
 package operations provide effective container-root authority. Document them as
 operational controls, not a security barrier. See `SECURITY.md` for mount,
 artifact, signing, and reporting details.
+
+`SQUAREBOX_EGRESS=audit|allowlist` (ADR 0013) puts squarebox on an internal network
+behind a proxy sidecar that runs the same image. Never give squarebox a second network
+or access to the operator list. `egress/default-allowlist` must name every host that
+setup, updates, and supported assistants contact, and `contrib/sbx/squarebox.yaml`
+repeats it; `tests/test-egress-policy.sh` checks both. `scripts/egress-test.sh IMAGE
+[docker|podman]` proves enforcement on a real runtime.
 
 ## Windows and Podman
 

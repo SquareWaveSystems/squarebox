@@ -23,13 +23,14 @@ $StateFields = @(
     'IMAGE_ID', 'IMAGE_DIGEST', 'SOURCE_REF', 'SOURCE_COMMIT', 'RELEASE_TAG',
     'REQUESTED_TAG', 'PUID', 'PGID', 'BUILD', 'EDGE', 'SHELL_INIT', 'SHELL_RC',
     'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH', 'FORWARD_SSH_AGENT', 'MEMORY_LIMIT',
-    'CPU_LIMIT'
+    'CPU_LIMIT', 'EGRESS'
 )
 # Fields a readable older FORMAT predates; each must be absent and reads at its default.
 $StateAbsentFields = @{
-    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
-    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
-    '3' = [ordered]@{}
+    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
+    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
+    '3' = [ordered]@{ EGRESS = 'open' }
+    '4' = [ordered]@{}
 }
 function Test-ReleaseTag([string]$Value) {
     return $Value.Length -le 128 -and $Value -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
@@ -54,7 +55,7 @@ function Test-StateId([string]$Value) {
     return $Value -cmatch '^[0-9]{1,10}$' -and [long]::TryParse($Value, [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 2147483647
 }
 function Assert-InstallState([hashtable]$State, [string]$Path, [string]$ExpectedInstallDir) {
-    if ($State.FORMAT -cnotin @('1', '2', '3') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
+    if ($State.FORMAT -cnotin @('1', '2', '3', '4') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
     if ($State.RUNTIME -cnotin @('docker', 'podman')) { Abort "Invalid Install identity: $Path (invalid RUNTIME)" }
     foreach ($name in @('INSTALL_DIR', 'WORKSPACE_DIR', 'GIT_CONFIG_DIR', 'SHELL_INIT', 'SHELL_RC')) {
         if (-not (Test-StatePath $State[$name])) { Abort "Invalid Install identity: $Path (invalid $name path)" }
@@ -94,6 +95,7 @@ function Assert-InstallState([hashtable]$State, [string]$Path, [string]$Expected
     if ($State.FORWARD_SSH_AGENT -cnotin @('0', '1')) { Abort "Invalid Install identity: $Path (FORWARD_SSH_AGENT must be 0 or 1)" }
     if ($State.MEMORY_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,8}[mg])$') { Abort "Invalid Install identity: $Path (invalid MEMORY_LIMIT)" }
     if ($State.CPU_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$') { Abort "Invalid Install identity: $Path (invalid CPU_LIMIT)" }
+    if ($State.EGRESS -cnotin @('open', 'audit', 'allowlist')) { Abort "Invalid Install identity: $Path (invalid EGRESS mode)" }
     if ($State.ORIGIN -cne $Repo) { Abort "Invalid Install identity: $Path (noncanonical ORIGIN)" }
     if ($State.EDGE -eq '1') {
         if ($State.RELEASE_TAG -or $State.REQUESTED_TAG -or $State.SOURCE_REF -cne 'refs/remotes/origin/main') {
@@ -214,11 +216,11 @@ $HomeVolume = if ($State) { $State.HOME_VOLUME } elseif ($env:SQUAREBOX_HOME_VOL
 $HomeVolumeAdopted = $State -and $State.HOME_VOLUME_ADOPTED -eq '1'
 $ProfilePath = if ($State -and $State.SHELL_RC) { $State.SHELL_RC } else { $PROFILE.CurrentUserAllHosts }
 
-function Get-ResourceOwner([ValidateSet('container', 'volume')][string]$Kind, [string]$Name) {
+function Get-ResourceOwner([ValidateSet('container', 'volume', 'network')][string]$Kind, [string]$Name) {
     if ($Kind -ceq 'container') {
         $value = (& $Runtime inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' $Name 2>$null)
     } else {
-        $value = (& $Runtime volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' $Name 2>$null)
+        $value = (& $Runtime $Kind inspect -f '{{ index .Labels "io.squarebox.install-id" }}' $Name 2>$null)
     }
     if ($LASTEXITCODE -ne 0) { Abort "Unable to verify ownership label for $Kind '$Name'." }
     if ($value) { $value = $value.Trim() }
@@ -234,6 +236,22 @@ if ($LASTEXITCODE -eq 0) {
         if ($owner -cne $InstallId) { Abort "Container '$ContainerName' is not owned by this Install identity." }
     } elseif ($owner) { Abort 'Legacy container is labeled for another Install identity.' }
     $ContainerOwned = $true
+}
+# Egress resources (ADR 0013) derive their names from the container.
+$EgressProxy = "$ContainerName-egress"; $EgressOwned = $false
+$EgressNetworks = [Collections.Generic.List[string]]::new()
+if ($State -and $State.EGRESS -cne 'open') {
+    & $Runtime container inspect $EgressProxy 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        if ((Get-ResourceOwner container $EgressProxy) -cne $InstallId) { Abort "Container '$EgressProxy' is not owned by this Install identity." }
+        $EgressOwned = $true
+    }
+    foreach ($network in @("$ContainerName-egress-inner", "$ContainerName-egress-outer")) {
+        & $Runtime network inspect $network 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { continue }
+        if ((Get-ResourceOwner network $network) -cne $InstallId) { Abort "Network '$network' is not owned by this Install identity." }
+        $EgressNetworks.Add($network)
+    }
 }
 & $Runtime image inspect $ImageAlias 2>$null | Out-Null
 if ($LASTEXITCODE -eq 0) {
@@ -314,6 +332,8 @@ Write-Host ''
 Write-Host 'Will remove:'
 $Anything = $false
 if ($ContainerOwned) { Write-Host "  - Managed container: $ContainerName"; $Anything = $true }
+if ($EgressOwned) { Write-Host "  - Egress proxy: $EgressProxy"; $Anything = $true }
+foreach ($network in $EgressNetworks) { Write-Host "  - Egress network: $network"; $Anything = $true }
 if ($ImageOwned) { Write-Host "  - Recorded image alias: $ImageAlias"; $Anything = $true }
 if ($HasProfile) { Write-Host "  - PowerShell adapter(s): $($ProfilePaths -join ', ')"; $Anything = $true }
 if ($Purge -and (Test-Path $InstallDir)) { Write-Host "  - Recorded install directory: $InstallDir"; $Anything = $true }
@@ -358,6 +378,16 @@ if ($ContainerOwned) {
     }
     & $Runtime rm -f $ContainerName | Out-Null
     if ($LASTEXITCODE -ne 0) { Abort "Failed to remove managed container '$ContainerName'." }
+}
+if ($EgressOwned) {
+    if ((Get-ResourceOwner container $EgressProxy) -cne $InstallId) { Abort "Container '$EgressProxy' changed ownership after confirmation." }
+    & $Runtime rm -f $EgressProxy | Out-Null
+    if ($LASTEXITCODE -ne 0) { Abort "Failed to remove the egress proxy '$EgressProxy'." }
+}
+foreach ($network in $EgressNetworks) {
+    if ((Get-ResourceOwner network $network) -cne $InstallId) { Abort "Network '$network' changed ownership after confirmation." }
+    & $Runtime network rm $network | Out-Null
+    if ($LASTEXITCODE -ne 0) { Abort "Failed to remove network '$network'; it may still be in use." }
 }
 if ($ImageOwned) {
     & $Runtime image inspect $ImageAlias 2>$null | Out-Null

@@ -28,3 +28,7 @@ workspace/
 # OS files
 Thumbs.db
 .claude/settings.local.json
+
+# Local copy of agent.env.example
+agent.env
+workspace-agent/

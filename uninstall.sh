@@ -65,8 +65,8 @@ GIT_CONFIG_DIR=""; HOME_VOLUME=""; CONTAINER_NAME=""; IMAGE_ALIAS=""; IMAGE_REF=
 IMAGE_REPOSITORY=""; IMAGE_ID=""; IMAGE_DIGEST=""; SOURCE_REF=""; SOURCE_COMMIT=""
 RELEASE_TAG=""; REQUESTED_TAG=""; PUID=""; PGID=""; BUILD=""; EDGE=""
 SHELL_INIT=""; SHELL_RC=""; ORIGIN=""; HOME_VOLUME_ADOPTED=0; MOUNT_SSH=0
-FORWARD_SSH_AGENT=0; MEMORY_LIMIT=auto; CPU_LIMIT=auto
-STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT"
+FORWARD_SSH_AGENT=0; MEMORY_LIMIT=auto; CPU_LIMIT=auto; EGRESS=open
+STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT EGRESS"
 STATE_SCHEMA_VALID=1
 invalid_state() {
 	echo "Error: invalid Install identity: $STATE_FILE${1:+ ($1)}" >&2
@@ -107,13 +107,13 @@ valid_cpu_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{
 # Fields a readable older FORMAT predates; each reads at its default.
 state_field_absent_in_format() {
 	case "$1:$2" in
-		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2) return 0 ;;
+		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2|EGRESS:1|EGRESS:2|EGRESS:3) return 0 ;;
 		*) return 1 ;;
 	esac
 }
 validate_state_schema() {
 	STATE_SCHEMA_VALID=1
-	case "$STATE_FORMAT" in 1|2|3) ;; *) invalid_state 'FORMAT must be 1, 2, or 3' ;; esac
+	case "$STATE_FORMAT" in 1|2|3|4) ;; *) invalid_state 'FORMAT must be 1, 2, 3, or 4' ;; esac
 	[[ "$INSTALL_ID" =~ ^[A-Za-z0-9._-]{8,128}$ ]] || invalid_state 'invalid INSTALL_ID'
 	case "$RUNTIME" in docker|podman) ;; *) invalid_state 'invalid RUNTIME' ;; esac
 	same_state_path "$STATE_INSTALL_DIR" "$INSTALL_DIR" || invalid_state 'INSTALL_DIR path mismatch'
@@ -147,6 +147,7 @@ validate_state_schema() {
 	case "$FORWARD_SSH_AGENT" in 0|1) ;; *) invalid_state 'invalid FORWARD_SSH_AGENT flag' ;; esac
 	valid_memory_limit "$MEMORY_LIMIT" || invalid_state 'invalid MEMORY_LIMIT'
 	valid_cpu_limit "$CPU_LIMIT" || invalid_state 'invalid CPU_LIMIT'
+	case "$EGRESS" in open|audit|allowlist) ;; *) invalid_state 'invalid EGRESS mode' ;; esac
 	[ "$ORIGIN" = "$REPO" ] || invalid_state 'noncanonical ORIGIN'
 	if [ "$EDGE" = 1 ]; then
 		[ -z "$RELEASE_TAG" ] && [ -z "$REQUESTED_TAG" ] && [ "$SOURCE_REF" = refs/remotes/origin/main ] \
@@ -179,7 +180,7 @@ load_state() {
 		case "$line" in *$'\r'*) echo "Error: malformed Install identity: $STATE_FILE" >&2; return 1 ;; esac
 		key="${line%%=*}"; value="${line#*=}"; [ "$key" != "$line" ] || return 1
 		case "$key" in
-			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT) ;;
+			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT|EGRESS) ;;
 			*) echo "Error: malformed Install identity: $STATE_FILE (unknown field '$key')" >&2; return 1 ;;
 		esac
 		case "|$seen|" in *"|$key|"*) echo "Error: malformed Install identity: $STATE_FILE (duplicate field '$key')" >&2; return 1 ;; esac
@@ -198,6 +199,7 @@ load_state() {
 			ORIGIN) ORIGIN="$value" ;; HOME_VOLUME_ADOPTED) HOME_VOLUME_ADOPTED="$value" ;;
 			MOUNT_SSH) MOUNT_SSH="$value" ;; FORWARD_SSH_AGENT) FORWARD_SSH_AGENT="$value" ;;
 			MEMORY_LIMIT) MEMORY_LIMIT="$value" ;; CPU_LIMIT) CPU_LIMIT="$value" ;;
+			EGRESS) EGRESS="$value" ;;
 		esac
 	done <"$STATE_FILE"
 	for expected in $STATE_KEYS; do
@@ -208,6 +210,7 @@ load_state() {
 			case "$expected" in
 				MOUNT_SSH) MOUNT_SSH=0 ;; FORWARD_SSH_AGENT) FORWARD_SSH_AGENT=0 ;;
 				MEMORY_LIMIT) MEMORY_LIMIT=auto ;; CPU_LIMIT) CPU_LIMIT=auto ;;
+				EGRESS) EGRESS=open ;;
 			esac
 			continue
 		fi
@@ -289,6 +292,10 @@ resource_owner() {
 			if ! value="$(rt_cmd volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$name" 2>/dev/null)"; then
 				echo "Error: unable to verify ownership label for Managed home '$name'." >&2; return 1
 			fi ;;
+		network)
+			if ! value="$(rt_cmd network inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$name" 2>/dev/null)"; then
+				echo "Error: unable to verify ownership label for network '$name'." >&2; return 1
+			fi ;;
 		*) echo "Error: unknown managed-resource type '$kind'." >&2; return 1 ;;
 	esac
 	normalize_label "$value"
@@ -306,6 +313,21 @@ if rt_cmd container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
 		[ -z "$_owner" ] || { echo "Error: legacy container is labeled for another identity." >&2; exit 1; }
 	fi
 	container_owned=1
+fi
+# Egress resources (ADR 0013) derive their names from the container.
+EGRESS_PROXY="${CONTAINER_NAME}-egress"; egress_owned=0; egress_networks=()
+if [ "$EGRESS" != open ]; then
+	if rt_cmd container inspect "$EGRESS_PROXY" >/dev/null 2>&1; then
+		_owner="$(resource_owner container "$EGRESS_PROXY")"
+		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: container '$EGRESS_PROXY' is not owned by this Install identity." >&2; exit 1; }
+		egress_owned=1
+	fi
+	for _network in "${CONTAINER_NAME}-egress-inner" "${CONTAINER_NAME}-egress-outer"; do
+		rt_cmd network inspect "$_network" >/dev/null 2>&1 || continue
+		_owner="$(resource_owner network "$_network")"
+		[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: network '$_network' is not owned by this Install identity." >&2; exit 1; }
+		egress_networks+=("$_network")
+	done
 fi
 if rt_cmd image inspect "$IMAGE_ALIAS" >/dev/null 2>&1; then
 	_observed_image="$(rt_cmd image inspect -f '{{.Id}}' "$IMAGE_ALIAS")"
@@ -407,6 +429,8 @@ echo ""
 echo "Will remove:"
 anything=0
 [ "$container_owned" = 1 ] && { echo "  - Managed container: $CONTAINER_NAME"; anything=1; }
+[ "$egress_owned" = 1 ] && { echo "  - Egress proxy: $EGRESS_PROXY"; anything=1; }
+for _network in ${egress_networks[@]+"${egress_networks[@]}"}; do echo "  - Egress network: $_network"; anything=1; done
 [ "$image_owned" = 1 ] && { echo "  - Recorded image alias: $IMAGE_ALIAS"; anything=1; }
 [ "$has_shell_init" = 1 ] && { echo "  - Shell adapter: $SHELL_INIT"; anything=1; }
 for _rc in "${rc_files[@]}"; do echo "  - Shell sentinel: $_rc"; anything=1; done
@@ -467,6 +491,18 @@ if [ "$container_owned" = 1 ]; then
 	fi
 	rt_cmd rm -f "$CONTAINER_NAME" >/dev/null || { echo "Error: failed to remove $CONTAINER_NAME." >&2; exit 1; }
 fi
+
+if [ "$egress_owned" = 1 ]; then
+	echo "Removing egress proxy..."
+	_owner="$(resource_owner container "$EGRESS_PROXY")"
+	[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: container '$EGRESS_PROXY' changed ownership after confirmation." >&2; exit 1; }
+	rt_cmd rm -f "$EGRESS_PROXY" >/dev/null || { echo "Error: failed to remove $EGRESS_PROXY." >&2; exit 1; }
+fi
+for _network in ${egress_networks[@]+"${egress_networks[@]}"}; do
+	_owner="$(resource_owner network "$_network")"
+	[ "$_owner" = "$INSTALL_ID" ] || { echo "Error: network '$_network' changed ownership after confirmation." >&2; exit 1; }
+	rt_cmd network rm "$_network" >/dev/null || { echo "Error: failed to remove network '$_network'; it may still be in use." >&2; exit 1; }
+done
 
 if [ "$image_owned" = 1 ]; then
 	echo "Removing recorded image alias..."

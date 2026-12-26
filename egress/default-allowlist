@@ -1,0 +1,69 @@
+# Hosts that squarebox's own setup, update, and reconcile flows and supported
+# assistants contact. Shipped in the image; add your own hosts to the operator
+# list instead of editing this one. Telemetry-only hosts are left out on purpose.
+# Allowed hosts are still exfiltration paths; see SECURITY.md.
+
+# GitHub: git over HTTPS, gh, and verified release assets
+github.com
+api.github.com
+uploads.github.com
+codeload.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+
+# Ubuntu APT (container-tier packages) and the Rex APT source (ADR 0012)
+archive.ubuntu.com
+security.ubuntu.com
+ports.ubuntu.com
+pkgs.superlogical.com
+
+# mise and its SDK backends
+mise.jdx.dev
+mise-versions.jdx.dev
+mise.en.dev
+mise-versions.en.dev
+tuf-repo-cdn.sigstore.dev
+nodejs.org
+go.dev
+dl.google.com
+proxy.golang.org
+sum.golang.org
+static.rust-lang.org
+index.crates.io
+static.crates.io
+crates.io
+builds.dotnet.microsoft.com
+dot.net
+api.nuget.org
+
+# Language package registries
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+
+# Claude Code
+claude.ai
+claude.com
+platform.claude.com
+downloads.claude.ai
+api.anthropic.com
+
+# GitHub Copilot CLI
+*.githubcopilot.com
+
+# Gemini CLI
+accounts.google.com
+oauth2.googleapis.com
+www.googleapis.com
+generativelanguage.googleapis.com
+cloudcode-pa.googleapis.com
+
+# Codex CLI
+api.openai.com
+auth.openai.com
+chatgpt.com
+
+# opencode
+opencode.ai
+models.dev

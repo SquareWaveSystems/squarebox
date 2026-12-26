@@ -12,7 +12,10 @@ CONTRIBUTING.md
 *~
 .DS_Store
 .devcontainer
-docker-compose.yml
+docker-compose*.yml
+agent.env*
+contrib/
+workspace-agent/
 .env
 .env.*
 .env.example

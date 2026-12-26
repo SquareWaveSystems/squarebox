@@ -17,7 +17,8 @@ param(
     [ValidateRange(1, 2147483647)][int]$Pgid,
     # Declared last so positional calls that predate them bind as before.
     [string]$MemoryLimit,
-    [string]$CpuLimit
+    [string]$CpuLimit,
+    [string]$Egress
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,11 @@ $script:CandidateName = ''
 $script:RollbackName = ''
 $script:OldContainerRenamed = $false
 $script:CandidatePromoted = $false
+$script:EgressCreated = $false
+$script:EgressPromoted = $false
+$script:OldEgressRenamed = $false
+$script:OldEgressStopped = $false
+$script:EgressNetworksCreated = @()
 $script:StatePublished = $false
 $script:ProfileBackups = @()
 $script:ManagedBackupDir = ''
@@ -76,6 +82,17 @@ function Invoke-InstallRollback {
                     }
                 }
             }
+            if ($script:EgressPromoted) { & $Runtime rename $EgressProxy $EgressCandidate 2>$null | Out-Null }
+            if ($script:OldEgressRenamed) { & $Runtime rename $EgressRollback $EgressProxy 2>$null | Out-Null }
+            if ($script:EgressCreated) {
+                $owner = (& $Runtime inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' $EgressCandidate 2>$null)
+                if ($LASTEXITCODE -eq 0 -and $owner -and $owner.Trim() -ceq $InstallId) { & $Runtime rm -f $EgressCandidate 2>$null | Out-Null }
+            }
+            if ($script:OldEgressStopped) {
+                & $Runtime start $EgressProxy 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Rollback could not restart the prior egress proxy '$EgressProxy'." }
+            }
+            foreach ($network in $script:EgressNetworksCreated) { & $Runtime network rm $network 2>$null | Out-Null }
             if ($script:VolumeCreated) {
                 & $Runtime volume inspect $HomeVolume 2>$null | Out-Null
                 if ($LASTEXITCODE -eq 0) {
@@ -161,13 +178,14 @@ $StateFields = @(
     'IMAGE_ID', 'IMAGE_DIGEST', 'SOURCE_REF', 'SOURCE_COMMIT', 'RELEASE_TAG',
     'REQUESTED_TAG', 'PUID', 'PGID', 'BUILD', 'EDGE', 'SHELL_INIT', 'SHELL_RC',
     'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH', 'FORWARD_SSH_AGENT', 'MEMORY_LIMIT',
-    'CPU_LIMIT'
+    'CPU_LIMIT', 'EGRESS'
 )
 # Fields a readable older FORMAT predates; each must be absent and reads at its default.
 $StateAbsentFields = @{
-    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
-    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
-    '3' = [ordered]@{}
+    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
+    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
+    '3' = [ordered]@{ EGRESS = 'open' }
+    '4' = [ordered]@{}
 }
 # auto derives a limit from the runtime's resources; 0 removes the limit.
 $MemoryLimitPattern = '^(auto|0|[1-9][0-9]{0,8}[mg])$'
@@ -318,7 +336,7 @@ function Test-StateId([string]$Value) {
     return $Value -cmatch '^[0-9]{1,10}$' -and [long]::TryParse($Value, [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 2147483647
 }
 function Assert-InstallState([hashtable]$State, [string]$Path, [string]$ExpectedInstallDir) {
-    if ($State.FORMAT -cnotin @('1', '2', '3') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
+    if ($State.FORMAT -cnotin @('1', '2', '3', '4') -or $State.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Abort "Invalid Install identity: $Path" }
     if ($State.RUNTIME -cnotin @('docker', 'podman')) { Abort "Invalid Install identity: $Path (invalid RUNTIME)" }
     foreach ($name in @('INSTALL_DIR', 'WORKSPACE_DIR', 'GIT_CONFIG_DIR', 'SHELL_INIT', 'SHELL_RC')) {
         if (-not (Test-StatePath $State[$name])) { Abort "Invalid Install identity: $Path (invalid $name path)" }
@@ -361,6 +379,7 @@ function Assert-InstallState([hashtable]$State, [string]$Path, [string]$Expected
     if ($State.FORWARD_SSH_AGENT -cnotin @('0', '1')) { Abort "Invalid Install identity: $Path (FORWARD_SSH_AGENT must be 0 or 1)" }
     if ($State.MEMORY_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,8}[mg])$') { Abort "Invalid Install identity: $Path (invalid MEMORY_LIMIT)" }
     if ($State.CPU_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$') { Abort "Invalid Install identity: $Path (invalid CPU_LIMIT)" }
+    if ($State.EGRESS -cnotin @('open', 'audit', 'allowlist')) { Abort "Invalid Install identity: $Path (invalid EGRESS mode)" }
     if ($State.ORIGIN -cne $Repo) { Abort "Invalid Install identity: $Path (noncanonical ORIGIN)" }
     if ($State.EDGE -eq '1') {
         if ($State.RELEASE_TAG -or $State.REQUESTED_TAG -or $State.SOURCE_REF -cne 'refs/remotes/origin/main') {
@@ -493,6 +512,10 @@ if (-not $CpuLimit) {
     $CpuLimit = if ($env:SQUAREBOX_CPU_LIMIT) { $env:SQUAREBOX_CPU_LIMIT } elseif ($State) { $State.CPU_LIMIT } else { 'auto' }
 }
 if ($CpuLimit -cnotmatch $CpuLimitPattern) { Abort "SQUAREBOX_CPU_LIMIT must be auto, 0, or a CPU count such as 4 or 2.5 (got '$CpuLimit')." }
+if (-not $Egress) {
+    $Egress = if ($env:SQUAREBOX_EGRESS) { $env:SQUAREBOX_EGRESS } elseif ($State) { $State.EGRESS } else { 'open' }
+}
+if ($Egress -cnotin @('open', 'audit', 'allowlist')) { Abort "SQUAREBOX_EGRESS must be open, audit, or allowlist (got '$Egress')." }
 $DefaultPuid = 1000; $DefaultPgid = 1000
 if ($IsLinux) {
     $hostUid = [int](& id -u); $hostGid = [int](& id -g)
@@ -627,11 +650,11 @@ if ($Runtime -ceq 'podman') {
     }
 }
 
-function Get-ResourceOwner([ValidateSet('container', 'volume')][string]$Kind, [string]$Name) {
+function Get-ResourceOwner([ValidateSet('container', 'volume', 'network')][string]$Kind, [string]$Name) {
     if ($Kind -ceq 'container') {
         $value = (& $Runtime inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' $Name 2>$null)
     } else {
-        $value = (& $Runtime volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' $Name 2>$null)
+        $value = (& $Runtime $Kind inspect -f '{{ index .Labels "io.squarebox.install-id" }}' $Name 2>$null)
     }
     if ($LASTEXITCODE -ne 0) { Abort "Unable to verify ownership label for $Kind '$Name'." }
     if ($value) { $value = $value.Trim() }
@@ -735,7 +758,28 @@ $suffix = ($InstallId -replace '[^A-Za-z0-9_.-]', '-').Substring(0, [Math]::Min(
 $prefix = $ContainerName.Substring(0, [Math]::Min(96, $ContainerName.Length))
 $script:CandidateName = "$prefix-candidate-$suffix"
 $script:RollbackName = "$prefix-rollback-$suffix"
-foreach ($transactionName in @($script:CandidateName, $script:RollbackName)) {
+# Egress resources (ADR 0013) derive their names from the container, so the
+# Install identity records only the mode.
+$PriorEgress = if ($State) { $State.EGRESS } else { 'open' }
+$EgressProxy = "$ContainerName-egress"
+$EgressCandidate = "$prefix-egress-candidate-$suffix"
+$EgressRollback = "$prefix-egress-rollback-$suffix"
+$EgressInner = "$ContainerName-egress-inner"
+$EgressOuter = "$ContainerName-egress-outer"
+$EgressBinary = '/usr/local/lib/squarebox/egress/egress-proxy'
+$HadEgress = $false
+if ($Egress -cne 'open' -or $PriorEgress -cne 'open') {
+    & $Runtime container inspect $EgressProxy 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        if ((Get-ResourceOwner container $EgressProxy) -cne $InstallId) { Abort "Container '$EgressProxy' is not owned by this Install identity." }
+        $HadEgress = $true
+    }
+    foreach ($network in @($EgressInner, $EgressOuter)) {
+        & $Runtime network inspect $network 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0 -and (Get-ResourceOwner network $network) -cne $InstallId) { Abort "Network '$network' is not owned by this Install identity." }
+    }
+}
+foreach ($transactionName in @($script:CandidateName, $script:RollbackName, $EgressCandidate, $EgressRollback)) {
     & $Runtime container inspect $transactionName 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) { Abort "Lifecycle transaction container '$transactionName' already exists; inspect and remove or rename it before retrying." }
 }
@@ -1028,6 +1072,87 @@ if ((Test-Path $SshDir) -and $MountSsh) {
     Write-Host 'Note: .ssh is not mounted into squarebox. Rebuild with -MountSsh or SQUAREBOX_MOUNT_SSH=1 to mount it (including private keys) read-only, or use the Git Bash adapter for SSH agent forwarding.'
 }
 
+# Egress filtering (ADR 0013). squarebox's only network is internal, so the
+# proxy sidecar is its only route out. The policy lives in the image and in a
+# host file mounted into the sidecar alone; no container process can edit it.
+function New-EgressNetwork([string]$Name, [string[]]$Options) {
+    & $Runtime network create --label "$ManagedLabel=true" --label "$IdentityLabel=$InstallId" @Options $Name 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) { return $false }
+    $script:EgressNetworksCreated += $Name
+    return $true
+}
+if ($Egress -cne 'open') {
+    $egressExample = [IO.Path]::Combine($InstallDir, 'egress', 'allowlist.example')
+    if (-not (Test-Path -LiteralPath $egressExample -PathType Leaf)) {
+        Abort "The selected source does not support SQUAREBOX_EGRESS=$Egress; choose a newer Release or set SQUAREBOX_EGRESS=open."
+    }
+    $EgressAllowlist = [IO.Path]::Combine($InstallDir, '.squarebox', 'egress-allowlist')
+    if ((Test-ReparsePoint $EgressAllowlist) -or
+        ((Test-Path -LiteralPath $EgressAllowlist) -and -not (Test-Path -LiteralPath $EgressAllowlist -PathType Leaf))) {
+        Abort "The egress allowlist must be a regular file, not a symlink: $EgressAllowlist"
+    }
+    if (-not (Test-Path -LiteralPath $EgressAllowlist)) { [IO.File]::Copy($egressExample, $EgressAllowlist) }
+    # The sidecar runs as an unprivileged user; the list holds no secrets.
+    if (-not $IsWindows) { & chmod 644 $EgressAllowlist }
+    & $Runtime network inspect $EgressInner 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # Without an isolated gateway, services listening on all host interfaces
+        # stay reachable at the bridge address. Docker added the option in v28.
+        $isolated = $Runtime -ceq 'docker' -and
+            (New-EgressNetwork $EgressInner @('--internal', '--opt', 'com.docker.network.bridge.gateway_mode_ipv4=isolated'))
+        if (-not $isolated) {
+            if (-not (New-EgressNetwork $EgressInner @('--internal'))) { Abort "Unable to create the internal network '$EgressInner'." }
+            Write-Warning 'This runtime cannot isolate the network gateway (Docker 28 or newer can). Internet egress is filtered, but squarebox may still reach host services that listen on all interfaces.'
+        }
+    }
+    $internal = (& $Runtime network inspect -f '{{.Internal}}' $EgressInner 2>$null)
+    if ("$internal".Trim() -cne 'true') { Abort "Network '$EgressInner' is not internal, so egress would not be enforced." }
+    & $Runtime network inspect $EgressOuter 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0 -and -not (New-EgressNetwork $EgressOuter @())) { Abort "Unable to create the network '$EgressOuter'." }
+    $EgressOptions = @(
+        '--label', "$ManagedLabel=true", '--label', "$IdentityLabel=$InstallId",
+        '--network', $EgressInner, '--network-alias', 'squarebox-egress', '--user', '65534:65534',
+        '--cap-drop=ALL', '--security-opt', 'no-new-privileges', '--read-only', '--pids-limit=512',
+        '-v', "${EgressAllowlist}:/etc/squarebox-egress-allowlist$ReadOnlyBindSuffix"
+    )
+    # Bound the decision log so container traffic cannot fill the host's disk.
+    if ($Runtime -ceq 'podman') { $EgressOptions += @('--security-opt', 'label=disable', '--log-driver', 'k8s-file', '--log-opt', 'max-size=10mb') }
+    else { $EgressOptions += @('--log-driver', 'json-file', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3') }
+    Write-Host "Starting egress proxy ($Egress)..."
+    & $Runtime create --name $EgressCandidate @EgressOptions --entrypoint $EgressBinary $ImageAlias -mode $Egress -operator-list /etc/squarebox-egress-allowlist | Out-Null
+    if ($LASTEXITCODE -ne 0) { Abort 'Unable to create the egress proxy.' }
+    $script:EgressCreated = $true
+    & $Runtime network connect $EgressOuter $EgressCandidate | Out-Null
+    if ($LASTEXITCODE -ne 0) { Abort "Unable to connect the egress proxy to '$EgressOuter'." }
+    # Both proxies answer to one network alias, so only one may run at a time.
+    if ($HadEgress -and "$(& $Runtime inspect -f '{{.State.Running}}' $EgressProxy 2>$null)".Trim() -ceq 'true') {
+        & $Runtime stop $EgressProxy | Out-Null
+        if ($LASTEXITCODE -ne 0) { Abort 'Unable to stop the prior egress proxy.' }
+        $script:OldEgressStopped = $true
+    }
+    $egressReady = $false
+    & $Runtime start $EgressCandidate | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        foreach ($attempt in 1..10) {
+            & $Runtime exec $EgressCandidate $EgressBinary -check 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $egressReady = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if (-not $egressReady) {
+        & $Runtime logs $EgressCandidate 2>&1 | ForEach-Object { Write-Host "$_" }
+        Abort "The egress proxy did not start; check $EgressAllowlist."
+    }
+    Invoke-FailureInjection 'egress-start'
+    $RuntimeOptions += @('--network', $EgressInner, '-e', "SQUAREBOX_EGRESS=$Egress", '-e', 'NODE_USE_ENV_PROXY=1')
+    foreach ($name in @('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy')) { $RuntimeOptions += @('-e', "$name=http://squarebox-egress:3128") }
+    foreach ($name in @('NO_PROXY', 'no_proxy')) { $RuntimeOptions += @('-e', "$name=localhost,127.0.0.1,::1") }
+    # Docker's embedded DNS resolves container names itself and forwards the rest
+    # from inside the container, where nothing listens: external lookups fail
+    # at once, also on engines that forward them from internal networks.
+    if ($Runtime -ceq 'docker') { $RuntimeOptions += @('--dns', '127.0.0.1') }
+}
+
 Write-Host 'Creating Candidate container...'
 & $Runtime create -it --name $script:CandidateName @RuntimeOptions @RuntimeVolumes $ImageAlias | Out-Null
 if ($LASTEXITCODE -ne 0) { Abort "Unable to create Candidate container '$($script:CandidateName)'." }
@@ -1045,7 +1170,7 @@ if (@($stateValues | Where-Object { $_ -match "[`r`n]" }).Count -gt 0) { Abort '
 $StateDir = Split-Path $StateFile
 if (-not (Test-Path $StateDir)) { New-Item -ItemType Directory -Path $StateDir -Force | Out-Null }
 $stateLines = @(
-    'FORMAT=3', "INSTALL_ID=$InstallId", "RUNTIME=$Runtime", "INSTALL_DIR=$InstallDir",
+    'FORMAT=4', "INSTALL_ID=$InstallId", "RUNTIME=$Runtime", "INSTALL_DIR=$InstallDir",
     "WORKSPACE_DIR=$WorkspaceDir", "GIT_CONFIG_DIR=$GitConfigDir", "HOME_VOLUME=$HomeVolume",
     "CONTAINER_NAME=$ContainerName", "IMAGE_ALIAS=$ImageAlias", "IMAGE_REPOSITORY=$ImageRepository",
     "IMAGE_REF=$ImageRef", "IMAGE_ID=$ImageId", "IMAGE_DIGEST=$ImageDigest",
@@ -1054,7 +1179,8 @@ $stateLines = @(
     "BUILD=$([int][bool]$Build)", "EDGE=$([int][bool]$Edge)",
     "SHELL_INIT=$ShellInit", "SHELL_RC=$ProfilePath", "ORIGIN=$Repo",
     "HOME_VOLUME_ADOPTED=$([int]$HomeVolumeAdopted)", "MOUNT_SSH=$([int][bool]$MountSsh)",
-    "FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"
+    "FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit",
+    "EGRESS=$Egress"
 )
 $StateTemp = Join-Path $StateDir ".install-state.$([guid]::NewGuid().ToString('N'))"
 try {
@@ -1155,9 +1281,52 @@ function sqrbx {
     if (-not $owner -or $owner.Trim() -cne '__INSTALL_ID__') { throw 'squarebox Install identity mismatch; refusing to start.' }
     $running = (& __RUNTIME__ inspect -f '{{.State.Running}}' '__CONTAINER__' 2>$null)
     if ($running -and $running.Trim() -ceq 'true') { & __RUNTIME__ stop '__CONTAINER__' | Out-Null }
+    if ('__EGRESS__' -cne 'open') {
+        Test-SqrbxEgressOwner
+        & __RUNTIME__ start '__CONTAINER__-egress' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'The egress proxy failed to start.' }
+        Wait-SqrbxEgress
+    }
     & __RUNTIME__ start -ai '__CONTAINER__'
     if ($LASTEXITCODE -ne 0) { throw 'squarebox failed to start.' }
 }
+function Test-SqrbxEgressOwner {
+    $owner = (& __RUNTIME__ inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' '__CONTAINER__-egress' 2>$null)
+    if (-not $owner -or $owner.Trim() -cne '__INSTALL_ID__') { throw 'The egress proxy is missing or not owned by this Install identity; run sqrbx-rebuild.' }
+}
+# Waits for the proxy, which exits when an allowlist line is malformed.
+function Wait-SqrbxEgress {
+    foreach ($attempt in 1..10) {
+        & __RUNTIME__ exec '__CONTAINER__-egress' /usr/local/lib/squarebox/egress/egress-proxy -check 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return }
+        Start-Sleep -Milliseconds 500
+    }
+    & __RUNTIME__ logs --tail 5 '__CONTAINER__-egress' 2>&1 | ForEach-Object { Write-Host "$_" }
+    throw 'The egress proxy is not running, so squarebox has no network; fix __INSTALL__\.squarebox\egress-allowlist, then run sqrbx-egress reload.'
+}
+function sqrbx-egress {
+    if ('__EGRESS__' -ceq 'open') { throw 'Egress is not filtered; rebuild with -Egress audit or -Egress allowlist.' }
+    Test-SqrbxEgressOwner
+    $command = if ($args.Count -gt 0) { $args[0] } else { 'status' }
+    $rest = @($args | Select-Object -Skip 1)
+    switch ($command) {
+        'status' { 'Mode: __EGRESS__'; 'Your allowlist: __INSTALL__\.squarebox\egress-allowlist'; Wait-SqrbxEgress; 'Proxy: running' }
+        'log' { & __RUNTIME__ logs @rest '__CONTAINER__-egress' }
+        'denied' {
+            & __RUNTIME__ logs '__CONTAINER__-egress' 2>&1 | ForEach-Object {
+                $field = "$_".Split(' ')
+                if ($field.Count -ge 5 -and $field[1] -cin @('DENY', 'WOULD-DENY')) { "$($field[1]) $($field[3]) $($field[4])" }
+            } | Group-Object | Sort-Object Count -Descending | ForEach-Object { "$($_.Count) $($_.Name)" }
+        }
+        'reload' {
+            & __RUNTIME__ restart '__CONTAINER__-egress' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'The egress proxy failed to restart.' }
+            Wait-SqrbxEgress; 'Allowlist reloaded.'
+        }
+        default { throw 'Usage: sqrbx-egress [status|log [-f]|denied|reload]' }
+    }
+}
+function squarebox-egress { sqrbx-egress @args }
 function squarebox { sqrbx @args }
 function sqrbx-rebuild { & '__INSTALL__\install.ps1' @args }
 function squarebox-rebuild { sqrbx-rebuild @args }
@@ -1170,10 +1339,11 @@ $profileValues = @{
     RUNTIME = $Runtime
     CONTAINER = $ContainerName
     INSTALL_ID = $InstallId
+    EGRESS = $Egress
 }
 # Regex replacement scans the template once. Sequential String.Replace calls
 # would corrupt an otherwise valid path containing text such as __RUNTIME__.
-$profileBlock = [regex]::Replace($profileBlock, '__(INSTALL|RUNTIME|CONTAINER|INSTALL_ID)__', {
+$profileBlock = [regex]::Replace($profileBlock, '__(INSTALL|RUNTIME|CONTAINER|INSTALL_ID|EGRESS)__', {
     param($match)
     return [string]$profileValues[$match.Groups[1].Value]
 })
@@ -1213,6 +1383,16 @@ if ($HadContainer) {
 & $Runtime rename $script:CandidateName $ContainerName
 if ($LASTEXITCODE -ne 0) { Abort 'Unable to promote the Candidate container.' }
 $script:CandidatePromoted = $true
+if ($Egress -cne 'open') {
+    if ($HadEgress) {
+        & $Runtime rename $EgressProxy $EgressRollback
+        if ($LASTEXITCODE -ne 0) { Abort 'Unable to preserve the prior egress proxy for rollback.' }
+        $script:OldEgressRenamed = $true
+    }
+    & $Runtime rename $EgressCandidate $EgressProxy
+    if ($LASTEXITCODE -ne 0) { Abort 'Unable to promote the egress proxy.' }
+    $script:EgressPromoted = $true
+}
 Invoke-FailureInjection 'candidate-promoted'
 Invoke-FailureInjection 'state-publish'
 [IO.File]::Move($StateTemp, $StateFile, $true)
@@ -1226,6 +1406,24 @@ foreach ($profileBackup in $script:ProfileBackups) {
     if (Test-Path -LiteralPath $profileBackup.Backup) { Remove-Item -Force -LiteralPath $profileBackup.Backup }
 }
 if ($script:ManagedBackupDir -and (Test-Path -LiteralPath $script:ManagedBackupDir)) { Remove-Item -Recurse -Force -LiteralPath $script:ManagedBackupDir }
+
+# The prior container is gone, so its proxy and, when leaving egress filtering,
+# the networks are unused.
+$staleEgress = @()
+if ($script:OldEgressRenamed) { $staleEgress += $EgressRollback }
+if ($Egress -ceq 'open' -and $HadEgress) { $staleEgress += $EgressProxy }
+foreach ($stale in $staleEgress) {
+    & $Runtime rm -f $stale | Out-Null
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove prior egress proxy '$stale'; remove it with: $Runtime rm -f '$stale'" }
+}
+if ($Egress -ceq 'open' -and $PriorEgress -cne 'open') {
+    foreach ($network in @($EgressInner, $EgressOuter)) {
+        & $Runtime network inspect $network 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { continue }
+        & $Runtime network rm $network | Out-Null
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Could not remove network '$network'." }
+    }
+}
 
 Write-Host "Install identity recorded at $StateFile"
 if ([Console]::IsInputRedirected) {

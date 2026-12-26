@@ -70,6 +70,7 @@ Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
 | `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts your host `~/.ssh` directory, **private keys included**, read-only into squarebox when no SSH agent is forwarded. Recorded for rebuilds; set `0` to turn it back off. See [SSH access](../SECURITY.md#ssh-access). |
 | `SQUAREBOX_MEMORY_LIMIT` | `auto` | Container memory limit, such as `8g` or `4096m`. `auto` uses three quarters of the runtime's memory; `0` removes the limit. Recorded for rebuilds (PowerShell: `-MemoryLimit`). |
 | `SQUAREBOX_CPU_LIMIT` | `auto` | Container CPU limit, such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. Recorded for rebuilds (PowerShell: `-CpuLimit`). |
+| `SQUAREBOX_EGRESS` | `open` | `allowlist` limits outbound traffic to listed hosts; `audit` allows everything but logs what `allowlist` would refuse. Recorded for rebuilds (PowerShell: `-Egress`). See [Filtering egress](#filtering-egress). |
 
 **Non-interactive provisioning** — set any of these to a comma-separated list to
 pre-select a toolset and install it without prompts (handy for servers and
@@ -161,6 +162,70 @@ also runs on ARM NAS/VPS hosts.
 > `curl | bash` install there won't persist. Either use compose (above) with the
 > workspace path under `/mnt/user/appdata`, or run the installer with
 > `SQUAREBOX_DIR` and `SQUAREBOX_WORKSPACE` pointed at appdata.
+
+### Agent profile
+
+`agent.env.example` defines a second Compose container for unattended agents. It has
+its own name, Workspace, and Managed home, and filters egress. Because the home
+starts empty, an agent there can't use your everyday GitHub or assistant logins:
+
+    cp agent.env.example agent.env      # set SQUAREBOX_WORKSPACE to one project
+    docker compose --env-file agent.env up -d
+    docker compose --env-file agent.env exec -u dev squarebox bash
+
+Inside, run `sqrbx-setup`, then sign in with credentials made for this container:
+see [Scoped credentials for unattended agents](../SECURITY.md#scoped-credentials-for-unattended-agents).
+
+It runs beside an installer-managed squarebox. `docker compose --env-file agent.env
+down -v` removes it, its home, and every login in it.
+
+## Filtering egress
+
+With `SQUAREBOX_EGRESS=allowlist`, squarebox can only reach listed hosts, through a
+proxy container that it can't configure. Start with `audit`, which refuses only
+[addresses that are never allowed](../SECURITY.md#filtering-egress) and logs the rest:
+
+    SQUAREBOX_EGRESS=audit sqrbx-rebuild
+    # ...work normally for a while...
+    sqrbx-egress denied                       # what allowlist would refuse
+    SQUAREBOX_EGRESS=allowlist sqrbx-rebuild
+
+The mode is recorded, so later rebuilds keep it. `SQUAREBOX_EGRESS=open` turns it off.
+In PowerShell, use `sqrbx-rebuild -Egress audit`.
+
+Run these on the host:
+
+| Command | Purpose |
+|---------|---------|
+| `sqrbx-egress status` | Show the mode and check the proxy |
+| `sqrbx-egress denied` | Count refused (or would-be refused) hosts |
+| `sqrbx-egress log [-f]` | Show every decision |
+| `sqrbx-egress reload` | Apply changes to your allowlist |
+
+[`egress/default-allowlist`](../egress/default-allowlist) ships in the image and covers
+squarebox's own setup and updates, common package registries, and the supported
+assistants. Add your own hosts to `~/squarebox/.squarebox/egress-allowlist`, one per
+line, then run `sqrbx-egress reload`:
+
+    registry.example.com          # ports 80 and 443
+    *.internal.example.com        # subdomains, not internal.example.com itself
+    git.example.com:8443          # one specific port
+
+A typing mistake in that file stops the proxy and leaves squarebox offline, rather
+than applying part of the list.
+
+Know before you turn it on:
+
+- Only HTTP and HTTPS work, through the proxy variables that squarebox sets. Git over
+  SSH does not; use HTTPS remotes. Neither does Rex over Tailscale.
+- Programs that ignore proxy variables fail to connect. They do not bypass the filter.
+- Containers can't reach a server on your host unless you list a hostname for it.
+- Docker 28 or newer also blocks host services that listen on all interfaces. With
+  older Docker or Podman, install warns that those stay reachable.
+
+With Compose, add `-f docker-compose.egress.yml` (needs Docker 28), set
+`SQUAREBOX_EGRESS` and `SQUAREBOX_EGRESS_ALLOWLIST` in `.env`, and restart the `egress`
+service after editing the list. Dev Containers and Codespaces do not support this.
 
 ## Shell configuration
 
@@ -275,7 +340,7 @@ current selections and `sqrbx-setup --help` the usage.
 The `*-yolo` aliases are generated only for selected AI tools that are
 installed. They disable that tool's normal approval prompts; `codex-yolo` also
 disables Codex's sandbox. Use them only in a workspace whose contents and
-commands you trust.
+commands you trust, and consider the [agent profile](#agent-profile).
 
 ## Rex server
 
@@ -458,7 +523,7 @@ ports remain bound to loopback by default.
 
 sqrbx-uninstall
 
-Removes the recorded container, owned image reference, and shell integration but **keeps**
+Removes the recorded container, any egress proxy and networks, the owned image reference, and shell integration but **keeps**
 the install directory/Workspace and Managed-home volume
 (shell history, gh auth, mise toolchains) so your code and per-user state are
 safe by default. Pass `--purge` to remove the Managed home and recorded install

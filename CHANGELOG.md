@@ -4,6 +4,15 @@
 
 ### Added
 
+- Opt-in egress filtering: `SQUAREBOX_EGRESS=allowlist` (PowerShell: `-Egress`)
+  limits squarebox to listed hosts through a proxy it can't configure, and `audit`
+  logs what would be refused. The new host command `sqrbx-egress` shows and reloads the
+  policy, and `docker-compose.egress.yml` does the same for Compose. The default stays
+  `open`. The Install identity is now `FORMAT=4`; older records still load (ADR 0013).
+- `agent.env.example`: a separate Compose container for unattended agents, with its own
+  empty Managed home and filtered egress, so agents don't share your everyday logins.
+- Experimental Docker Sandboxes (`sbx`) kit in `contrib/sbx`. It builds, but has not
+  been started under `sbx`.
 - `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
   installed from Superlogical's signed APT repository through a private APT
   configuration with a pinned signing-key fingerprint, and the vendor

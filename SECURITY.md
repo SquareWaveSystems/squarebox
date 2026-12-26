@@ -315,7 +315,7 @@ sections below give the details.
 | Managed home | Persistent volume holding history, `gh` auth, assistant logins, and SDKs. | Not configurable. | Any container process can read every persisted token. | Use fine-grained, narrowly scoped tokens. Revoke them if squarebox may be compromised. |
 | Git identity | Private name/email config only. The host's Git config and credential helpers are never mounted. | Not configurable. | — | — |
 | SSH access | None: no forwarded agent and no key files. | `SQUAREBOX_FORWARD_SSH_AGENT=1` (Bash adapters only) forwards the agent socket plus read-only `config`/`known_hosts`. `SQUAREBOX_MOUNT_SSH=1` / `-MountSsh` mounts `~/.ssh` read-only when no agent is forwarded. Both are recorded and reused on rebuild. | A forwarded agent signs for any container process while it is available. The directory mount exposes private keys to every container process. | Use an agent with per-use confirmation (`ssh-add -c`), or a dedicated narrow-scope key. Leave the directory mount off. |
-| Network egress | Unrestricted outbound. Squarebox publishes no ports. | Not yet. An opt-in allowlist is proposed in [ADR 0013](docs/adr/0013-opt-in-egress-allowlist.md). | Any reachable host can receive Workspace content or tokens. On cloud VMs, `169.254.169.254` can hand out instance credentials. | Don't give unattended assistants credentials or Workspace content you couldn't afford to have exfiltrated. |
+| Network egress | Unrestricted outbound. Squarebox publishes no ports. | `SQUAREBOX_EGRESS=allowlist` or `audit` (`-Egress`), or `docker-compose.egress.yml`. Recorded and reused on rebuild. Not available in Dev Containers. See [Filtering egress](#filtering-egress). | Any reachable host can receive Workspace content or tokens. On cloud VMs, `169.254.169.254` can hand out instance credentials. | Use `allowlist` for unattended assistants, and still don't give them credentials or Workspace content you couldn't afford to have exfiltrated. |
 | Unattended assistants | Off. The `*-yolo` aliases skip approval prompts only when you invoke them. | Use them or not, per invocation. | They combine every exposure in this table with no human in the loop. | Prefer approval modes. Use `*-yolo` only in a container whose Workspace, tokens, and SSH access are scoped for it. |
 | Rootless Podman SELinux | `--security-opt label=disable` for squarebox. | Not configurable. | SELinux container separation is off. Host file permissions and the declared mounts are the only boundary. | Validate on the target host before using sensitive credentials. |
 | Additional mounts | None beyond those listed above. | Add your own through Compose, Dev Container config, or the runtime command. | Every added mount is fully exposed to container processes. | Mount the narrowest path you can, and read-only where possible. |
@@ -419,23 +419,70 @@ symlink) blocks the next rebuild. Use a dedicated project directory.
 
 ### Credentials and network
 
-Squarebox has unrestricted outbound network access, and every credential in the
-Managed home is readable by every container process. Limit what a compromised agent
-can do:
+By default, squarebox has unrestricted outbound network access, and every credential in
+the Managed home is readable by every container process. For unattended agents, narrow
+both, as the next two sections describe. Also:
 
-- Authenticate `gh` with a fine-grained personal access token limited to the
-  repositories the agent works on, instead of the broad OAuth login
-  (`gh auth login --with-token`).
-- Use AI-provider API keys with spending limits, separate from keys you use
-  elsewhere.
 - Keep SSH access off, or forward an agent whose keys need confirmation
   (`ssh-add -c`).
 - Never mount the Docker or Podman socket into squarebox: it is equivalent to
   root on the host.
 
-Squarebox does not yet filter outbound traffic (an opt-in allowlist is proposed
-in [ADR 0013](docs/adr/0013-opt-in-egress-allowlist.md)) or offer a mode without
-`sudo`; treat both as limits of the current design.
+Squarebox does not offer a mode without `sudo`; treat that as a limit of the current
+design.
+
+### Filtering egress
+
+`SQUAREBOX_EGRESS=allowlist` (PowerShell: `-Egress allowlist`) puts squarebox on an
+internal network whose only way out is a proxy in a separate container
+([ADR 0013](docs/adr/0013-opt-in-egress-allowlist.md)). The proxy checks the
+destination hostname and port. Your allowlist is a host file mounted into the proxy
+only, so nothing in squarebox can change it. See
+[Filtering egress](docs/usage.md#filtering-egress) for how to use it.
+
+It stops:
+
+- connections to unlisted hosts, including by a program that ignores the proxy
+  settings, by IP address, or through direct DNS queries;
+- access to loopback and link-local addresses, including the cloud metadata service at
+  `169.254.169.254`, in both `audit` and `allowlist` mode and whatever the list says;
+- access to private addresses, unless your list names that exact host. The address is
+  checked after DNS resolution, and the proxy connects only to the address it checked.
+
+It does not stop:
+
+- **Sending data to a listed host.** GitHub, package registries, and assistant APIs all
+  accept uploads. An agent can push to any repository its token can write, or use
+  someone else's token that it was tricked into using.
+- **Domain fronting.** The proxy doesn't decrypt TLS, so it can't tell whether a listed
+  host that shares a CDN is forwarding the request elsewhere.
+- **Changing the Workspace**, which the host may later execute.
+- **Reaching host services that listen on all interfaces**, on Docker before version 28
+  and on Podman, through the internal network's gateway address. Install warns about
+  this.
+
+`audit` mode is for building your list. It is not a restriction.
+
+### Scoped credentials for unattended agents
+
+Squarebox can't hide a credential from an agent that uses it. What you can control is
+which credentials are there and what each can do. Run unattended agents in a separate
+container with its own Managed home, so your everyday logins are absent. The
+[agent profile](docs/usage.md#agent-profile) sets this up with Compose. Then sign in with:
+
+- **GitHub:** a [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+  for only the repositories the agent works on, with a short expiry. Contents and Pull
+  requests are usually enough. Paste it into `gh auth login --with-token`; don't use
+  the browser login, whose token covers everything you can access.
+- **Assistants:** an API key made for this container, with a spending limit.
+- **Packages and cloud:** nothing, unless the task needs it, and then read-only.
+
+Protect the default branch on GitHub so that the token can't push to it directly.
+Afterwards, revoke the tokens and remove the container and home with
+`docker compose --env-file agent.env down -v`.
+
+If the agent must never see a key, use a tool that injects credentials from outside,
+such as Docker Sandboxes or OpenShell. See the [comparison](docs/comparison.md).
 
 ### Servers and NAS hosts
 
