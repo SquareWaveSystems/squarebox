@@ -25,6 +25,8 @@
   join the tailnet under a name that says where it runs instead of reverting
   to `rex` (which Tailscale then suffixes as `rex-1`, `rex-2` when there are
   several). Re-running setup no longer empties the marker.
+- `ttt` editor choice: TTT (Terminal Text Tool), an optional terminal editor
+  offered in setup and through `SQUAREBOX_EDITORS`.
 - `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
   personal Bash aliases, functions, and exports survive dotfile refreshes and
   container replacement.
@@ -64,6 +66,11 @@
   start after upgrading saves the current ID, so an install that already needed to
   sign in again does so once more. Rootless Podman can't write
   `/etc/machine-id` and is unchanged.
+- Copilot, Gemini, Codex, and Pi keep working when the active Node.js version
+  changes. They are now installed as mise `npm:` tools in their own prefix instead
+  of under one Node.js version, and setup no longer counts a leftover mise shim as
+  an installed assistant. An older global npm copy is removed only after the new
+  install succeeds.
 
 ## v1.3.0 — 2026-10-01
 
