@@ -1,10 +1,10 @@
 # ADR 0013: Offer an opt-in egress allowlist enforced outside the container
 
-Status: Proposed (not implemented; no `SQUAREBOX_EGRESS` setting exists yet)
+Status: Accepted
 
 ## Context
 
-Squarebox has unrestricted outbound network access. AI assistants can run
+Squarebox has unrestricted outbound network access by default. AI assistants can run
 unattended inside it (the `*-yolo` aliases), and they can read the Workspace
 and the credentials persisted in the Managed home. Any reachable host is
 therefore a path for exfiltrating source, tokens, or conversation history, and
@@ -39,8 +39,19 @@ labeled with the Install identity:
 
 - an `internal` network with no route off the host, which is squarebox's only
   network;
-- a proxy container attached to both that network and an egress network,
-  whose image is pinned by digest in the Candidate like other image inputs.
+- a proxy container attached to both that network and an egress network. It
+  runs the squarebox image itself with a different entrypoint, so the Candidate
+  digest that is tested, scanned, and promoted covers it too.
+
+The proxy (`egress/`) is a small Go program that uses only the standard library.
+We preferred it to Squid, whose Ubuntu package brings in 43 packages, including
+systemd, and whose container image would be a second artifact to pin, scan, and
+update. The filter also needs to connect to exactly the addresses it checked, so that a
+changed DNS answer cannot redirect an allowed name.
+
+The proxy and network names derive from the container name and are verified by
+ownership label, so the Install identity records only the mode. The proxy is
+replaced in the same transaction as the container and restored with it on failure.
 
 Squarebox gets `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` pointing at the proxy for
 convenience, but enforcement does not depend on them. The proxy filters
@@ -49,7 +60,9 @@ TLS and never sees request bodies or credentials.
 
 The proxy always refuses loopback, link-local (including `169.254.169.254`),
 and unspecified addresses after DNS resolution, whatever the allowlist says.
-Private RFC 1918 destinations are refused unless an exact hostname is listed.
+Private RFC 1918, CGNAT, and unique-local IPv6 destinations are refused unless the
+operator list names the exact hostname. Both rules also apply in `audit` mode.
+A malformed list stops the proxy, which leaves squarebox offline.
 
 The effective allowlist is the union of:
 
@@ -70,9 +83,9 @@ Acceptance tests must show that DNS lookups, direct IP connections, and
 non-proxied TCP from inside squarebox all fail in `allowlist` mode.
 
 Recording the mode requires a new Install identity format under ADR 0007. It
-must follow the format that ADR 0011 introduces (`FORMAT=3`, adding
-`FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, and `CPU_LIMIT`), so this change would be
-`FORMAT=4` and append `EGRESS=open|audit|allowlist`. Records in `FORMAT=3`,
+follows the format that ADR 0011 introduced (`FORMAT=3`, adding
+`FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, and `CPU_LIMIT`), so this change is
+`FORMAT=4` and appends `EGRESS=open|audit|allowlist`. Records in `FORMAT=3`,
 `2`, and `1` read as `EGRESS=open`. The verifier and shared fixtures cover every
 accepted format in all four adapters.
 
@@ -92,8 +105,17 @@ Every new tool, SDK backend, or assistant can need a default-list update.
 `audit` mode is the migration path: operators run in `audit`, review the
 would-be denials, and then switch to `allowlist`.
 
-Compose and the Dev Container need equivalent definitions. GitHub Codespaces
-controls its own networking, so this mode is not offered there.
+An internal network still has a gateway address on the host, where services that
+listen on all interfaces are reachable. The adapters request Docker 28's isolated
+gateway mode and warn when the runtime does not support it, as with Podman.
+
+Compose has an equivalent overlay, `docker-compose.egress.yml`. The Dev Container does
+not have one yet: it would need a Compose-based definition, checked in VS Code.
+GitHub Codespaces controls its own networking, so this mode is not offered there.
+
+Credentials stay readable inside squarebox. The complement is to give unattended
+agents fewer of them: `agent.env.example` runs a second container with its own Managed
+home.
 
 Rootless Podman needs internal-network and proxy coverage on Ubuntu CI and
 manual UAT on Fedora with SELinux enforcing, as for other Podman changes.

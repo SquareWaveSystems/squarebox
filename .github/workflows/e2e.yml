@@ -69,10 +69,10 @@ jobs:
             SQUAREBOX_VERSION=${{ steps.meta.outputs.version }}
           provenance: mode=max
           sbom: true
-          cache-from: |
-            type=gha
-            type=gha,scope=arm64
-          cache-to: type=gha,mode=max
+          # A cached APT layer would ship packages from whenever it was built and
+          # miss security updates, so a Candidate never reuses build cache.
+          pull: true
+          no-cache: true
 
       - name: Generate Candidate identity and build Evidence
         env:
@@ -483,6 +483,28 @@ jobs:
           test "$(stat -c %u "$SQUAREBOX_WORKSPACE/from-compose")" = "$PUID"
           scripts/e2e-evidence.sh pass compose.lifecycle \
             "Compose force-recreates the exact Candidate while Managed home and Workspace state persist"
+      - name: Enforce egress filtering on Docker
+        env:
+          SQUAREBOX_EVIDENCE_DIR: evidence
+          CANDIDATE: ${{ needs.candidate.outputs.image }}@${{ needs.candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          scripts/egress-test.sh "$CANDIDATE" docker
+          sed -e "s|^SQUAREBOX_IMAGE_REF=.*|SQUAREBOX_IMAGE_REF=$CANDIDATE|" agent.env.example > agent.env
+          agent() { docker compose --env-file agent.env "$@"; }
+          trap 'agent down -v >/dev/null 2>&1 || true' EXIT
+          agent up -d
+          status() {
+            agent exec -T -u dev squarebox \
+              curl -s -o /dev/null -w '%{http_connect}' "https://$1/" || true
+          }
+          test "$(status github.com)" = 200
+          test "$(status example.com)" = 403
+          agent exec -T -u dev squarebox test ! -e /home/dev/.config/gh
+          # The container has no DNS of its own, so this also proves sudo keeps the proxy.
+          agent exec -T -u dev squarebox sudo -n apt-get update
+          scripts/e2e-evidence.sh pass egress.docker \
+            "Docker and the Compose agent profile refuse unlisted hosts and every route around the proxy"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -502,7 +524,7 @@ jobs:
       - name: Install Podman
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs
+          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs netavark aardvark-dns
       - name: Rootless keep-id dev mapping, provisioning, and persistence
         env:
           IMAGE: ${{ needs.candidate.outputs.image }}
@@ -549,6 +571,9 @@ jobs:
             'grep -qx home-ok ~/.squarebox-podman-e2e && command -v tmux >/dev/null'
           scripts/e2e-evidence.sh pass podman.rootless \
             "Rootless Podman maps the host user to dev, provisions container-tier tools, and preserves Workspace and Managed-home state"
+          scripts/egress-test.sh "$IMAGE@$DIGEST" podman
+          scripts/e2e-evidence.sh pass egress.podman \
+            "Rootless Podman refuses unlisted hosts and every route around the proxy"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

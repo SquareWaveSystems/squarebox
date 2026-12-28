@@ -440,7 +440,7 @@ assert_no_agent_forward() {
 ssh_env() { env -u SSH_AUTH_SOCK -u SQUAREBOX_MOUNT_SSH -u SQUAREBOX_FORWARD_SSH_AGENT "$@"; }
 
 ssh_env "$ROOT/install.sh" </dev/null >"$TMP/ssh-default.out" 2>&1
-grep -qxF 'FORMAT=3' "$SSH_STATE"
+grep -qxF 'FORMAT=4' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 assert_no_ssh_dir_mount
@@ -513,29 +513,29 @@ done
 
 # Older identities load with every later field at its default: a FORMAT=2
 # record that forwarded an agent implicitly is no longer forwarded, and the
-# next rebuild republishes FORMAT=3.
-sed -i '/^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=2/' "$SSH_STATE"
+# next rebuild republishes FORMAT=4.
+sed -i '/^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=2/' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 assert_no_agent_forward
-grep -qxF 'FORMAT=3' "$SSH_STATE"
+grep -qxF 'FORMAT=4' "$SSH_STATE"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 grep -qxF 'MEMORY_LIMIT=auto' "$SSH_STATE"
 grep -qxF 'CPU_LIMIT=auto' "$SSH_STATE"
 # Before FORMAT=3 a running agent took precedence over MOUNT_SSH=1. Its new
 # always-mount meaning is not applied to an older record without confirmation.
 legacy_mount_ssh_state() {
-  sed -i 's/^MOUNT_SSH=.*/MOUNT_SSH=1/; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=2/' "$SSH_STATE"
+  sed -i 's/^MOUNT_SSH=.*/MOUNT_SSH=1/; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=2/' "$SSH_STATE"
 }
 legacy_mount_ssh_state
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-mount.out" 2>&1
 assert_no_ssh_dir_mount
 assert_no_agent_forward
-grep -qxF 'FORMAT=3' "$SSH_STATE"
+grep -qxF 'FORMAT=4' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
 grep -q 'recorded SQUAREBOX_MOUNT_SSH=1 when it only applied without a running SSH agent.*SQUAREBOX_MOUNT_SSH=1' "$TMP/ssh-legacy-mount.out"
-# An explicit SQUAREBOX_MOUNT_SSH=1 confirms it, and FORMAT=3 then reuses it.
+# An explicit SQUAREBOX_MOUNT_SSH=1 confirms it, and the current format then reuses it.
 legacy_mount_ssh_state
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" SQUAREBOX_MOUNT_SSH=1 "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-confirm.out" 2>&1
@@ -545,13 +545,13 @@ grep -qxF 'MOUNT_SSH=1' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 ssh_create_call | grep -qF -- "$SSH_DIR_MOUNT"
-sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=1/' "$SSH_STATE"
+sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=1/' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 assert_no_ssh_dir_mount
-grep -qxF 'FORMAT=3' "$SSH_STATE"
+grep -qxF 'FORMAT=4' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
-sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=1/' "$SSH_STATE"
+sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=1/' "$SSH_STATE"
 ssh_env "$SQUAREBOX_DIR/uninstall.sh" --yes >/dev/null
 test ! -e "$MOCK_RUNTIME/container"
 
@@ -733,10 +733,10 @@ grep -qxF 'IMAGE_DIGEST=ghcr.io/squarewavesystems/squarebox@sha256:bbbbbbbbbbbbb
 grep -qxE 'INSTALL_ID=[A-Za-z0-9._-]{8,128}' "$STATE"
 grep -qxF "PUID=$EXPECTED_PUID" "$STATE"
 grep -qxF "PGID=$EXPECTED_PGID" "$STATE"
-EXPECTED_KEYS='BUILD CONTAINER_NAME CPU_LIMIT EDGE FORMAT FORWARD_SSH_AGENT GIT_CONFIG_DIR HOME_VOLUME HOME_VOLUME_ADOPTED IMAGE_ALIAS IMAGE_DIGEST IMAGE_ID IMAGE_REF IMAGE_REPOSITORY INSTALL_DIR INSTALL_ID MEMORY_LIMIT MOUNT_SSH ORIGIN PGID PUID RELEASE_TAG REQUESTED_TAG RUNTIME SHELL_INIT SHELL_RC SOURCE_COMMIT SOURCE_REF WORKSPACE_DIR'
+EXPECTED_KEYS='BUILD CONTAINER_NAME CPU_LIMIT EDGE EGRESS FORMAT FORWARD_SSH_AGENT GIT_CONFIG_DIR HOME_VOLUME HOME_VOLUME_ADOPTED IMAGE_ALIAS IMAGE_DIGEST IMAGE_ID IMAGE_REF IMAGE_REPOSITORY INSTALL_DIR INSTALL_ID MEMORY_LIMIT MOUNT_SSH ORIGIN PGID PUID RELEASE_TAG REQUESTED_TAG RUNTIME SHELL_INIT SHELL_RC SOURCE_COMMIT SOURCE_REF WORKSPACE_DIR'
 ACTUAL_KEYS=$(cut -d= -f1 "$STATE" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$ACTUAL_KEYS" = "$EXPECTED_KEYS" ]
-[ "$(wc -l <"$STATE" | tr -d ' ')" = 29 ]
+[ "$(wc -l <"$STATE" | tr -d ' ')" = 30 ]
 test -f "$INSTALL/.squarebox/identity/git/config"
 grep -q 'user.name=Lifecycle Test' "$INSTALL/.squarebox/identity/git/config"
 test ! -e "$HOME/.config/git"

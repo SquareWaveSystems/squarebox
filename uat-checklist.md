@@ -8,6 +8,11 @@ matrix is not required.
 Native PowerShell remains a separate adapter and does not claim `SSH_AUTH_SOCK` forwarding;
 adapter boundaries are covered by automated/static checks.
 
+- [ ] On rootless Podman (Fedora, enforcing SELinux), install with
+  `SQUAREBOX_EGRESS=allowlist`; confirm `scripts/egress-test.sh <image> podman`
+  passes and `sqrbx-egress status` reports a running proxy.
+- [ ] On Windows, rebuild with `-Egress allowlist` and confirm an unlisted host is
+  refused and `sqrbx-egress denied` lists it.
 - [ ] On rootless Podman (Fedora, enforcing SELinux), confirm `auto` memory and
   CPU limits are applied when the cgroup controllers are delegated, and that
   install prints a note instead of failing when they are not.

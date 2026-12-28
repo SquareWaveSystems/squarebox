@@ -67,7 +67,7 @@ Assert-True (@([regex]::Matches($install, '/home/dev/\.ssh')).Count -eq 1) 'inst
 Assert-True ($install.Contains('Rebuild with -MountSsh or SQUAREBOX_MOUNT_SSH=1')) 'installer does not explain how to opt in to the .ssh mount'
 Assert-True ($install.Contains('"MOUNT_SSH=$([int][bool]$MountSsh)"')) 'installer does not persist the MOUNT_SSH choice'
 Assert-True ($install.Contains('Native PowerShell does not forward an SSH agent.')) 'installer accepts an SSH agent forwarding opt-in it cannot honor'
-Assert-True ($install.Contains('"FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"')) 'installer does not persist FORMAT=3 settings'
+Assert-True ($install.Contains('"FORWARD_SSH_AGENT=$ForwardSshAgent", "MEMORY_LIMIT=$MemoryLimit", "CPU_LIMIT=$CpuLimit"')) 'installer does not persist FORMAT=4 settings'
 Assert-True ($install.Contains('$RuntimeOptions += "--memory=$EffectiveMemoryLimit"') -and $install.Contains('$RuntimeOptions += "--cpus=$EffectiveCpuLimit"')) 'installer does not apply resource limits'
 Assert-True ($install.Contains('$workspaceReason = Get-UnsafeWorkspaceReason $WorkspaceDir')) 'installer does not guard Workspace overlap'
 # Resolve-HostPath needs FileSystemInfo.LinkTarget, which PowerShell 7.2 adds.
@@ -205,7 +205,7 @@ try {
         }
         foreach ($case in $cases) {
             $values = [ordered]@{
-                FORMAT = '3'; INSTALL_ID = 'test-install-123'; RUNTIME = 'docker'
+                FORMAT = '4'; INSTALL_ID = 'test-install-123'; RUNTIME = 'docker'
                 INSTALL_DIR = $fixtureInstall; WORKSPACE_DIR = (Join-Path $fixtureRoot 'workspace')
                 GIT_CONFIG_DIR = (Join-Path $fixtureInstall '.squarebox/identity/git')
                 HOME_VOLUME = 'squarebox-home'; CONTAINER_NAME = 'squarebox'; IMAGE_ALIAS = 'squarebox'
@@ -217,7 +217,7 @@ try {
                 REQUESTED_TAG = 'latest'; PUID = '1000'; PGID = '1000'; BUILD = '0'; EDGE = '0'
                 SHELL_INIT = $PROFILE.CurrentUserAllHosts; SHELL_RC = $PROFILE.CurrentUserAllHosts
                 ORIGIN = $Repo; HOME_VOLUME_ADOPTED = '0'; MOUNT_SSH = '0'
-                FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'
+                FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open'
             }
             foreach ($property in $case.set.PSObject.Properties) {
                 $fixtureValue = [string]$property.Value
@@ -376,7 +376,7 @@ $migrationValues = [ordered]@{
     RELEASE_TAG='v1.2.3'; REQUESTED_TAG='latest'; PUID='1000'; PGID='1000'; BUILD='0'; EDGE='0'
     SHELL_INIT=$gitBashInit; SHELL_RC=$gitBashRc; ORIGIN='https://github.com/SquareWaveSystems/squarebox.git'; HOME_VOLUME_ADOPTED='0'
 }
-# Start from a FORMAT=1 record without the later fields; migration publishes FORMAT=3.
+# Start from a FORMAT=1 record without the later fields; migration publishes FORMAT=4.
 [IO.File]::WriteAllLines($migrationState, @($StateFields | Where-Object { -not $StateAbsentFields['1'].Contains($_) } | ForEach-Object { "$_=$($migrationValues[$_])" }), [Text.UTF8Encoding]::new($false))
 $oldPath = $env:PATH
 try {
@@ -387,8 +387,8 @@ try {
     $powerState = @{}; Get-Content $migrationState | ForEach-Object { $key, $value = $_ -split '=', 2; $powerState[$key] = $value }
     Assert-True ($powerState.SHELL_INIT -ceq $profileAll) 'PowerShell migration published the wrong profile identity'
     Assert-True ($powerState.INSTALL_DIR -ceq [IO.Path]::GetFullPath($migrationInstall)) 'PowerShell migration did not normalize INSTALL_DIR'
-    Assert-True ($powerState.FORMAT -ceq '3' -and $powerState.MOUNT_SSH -ceq '0' -and $powerState.FORWARD_SSH_AGENT -ceq '0' -and
-        $powerState.MEMORY_LIMIT -ceq 'auto' -and $powerState.CPU_LIMIT -ceq 'auto') 'FORMAT=1 migration did not publish the default FORMAT=3 record'
+    Assert-True ($powerState.FORMAT -ceq '4' -and $powerState.MOUNT_SSH -ceq '0' -and $powerState.FORWARD_SSH_AGENT -ceq '0' -and
+        $powerState.MEMORY_LIMIT -ceq 'auto' -and $powerState.CPU_LIMIT -ceq 'auto' -and $powerState.EGRESS -ceq 'open') 'FORMAT=1 migration did not publish the default FORMAT=4 record'
     Assert-True ((Get-Content $profileAll) -ccontains '# squarebox-install-id=test-install-123') 'PowerShell profile ownership was not installed'
     Assert-True (-not (Test-Path $gitBashInit)) 'source Git Bash adapter survived migration'
 
