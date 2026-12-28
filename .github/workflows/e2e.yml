@@ -69,10 +69,10 @@ jobs:
             SQUAREBOX_VERSION=${{ steps.meta.outputs.version }}
           provenance: mode=max
           sbom: true
-          cache-from: |
-            type=gha
-            type=gha,scope=arm64
-          cache-to: type=gha,mode=max
+          # A cached APT layer would ship packages from whenever it was built and
+          # miss security updates, so a Candidate never reuses build cache.
+          pull: true
+          no-cache: true
 
       - name: Generate Candidate identity and build Evidence
         env:
