@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v1.3 candidate)
+## Unreleased (v1.4 candidate)
 
 ### Added
 
@@ -25,6 +25,36 @@
   join the tailnet under a name that says where it runs instead of reverting
   to `rex` (which Tailscale then suffixes as `rex-1`, `rex-2` when there are
   several). Re-running setup no longer empties the marker.
+- `ttt` editor choice: TTT (Terminal Text Tool), an optional terminal editor
+  offered in setup and through `SQUAREBOX_EDITORS`.
+- `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
+  personal Bash aliases, functions, and exports survive dotfile refreshes and
+  container replacement.
+
+### Changed
+
+- Docs and installer messages no longer call the environment "the Box": they
+  say squarebox for the whole environment and container for the replaceable
+  runtime container (container replacement, container-tier packages).
+- **Security:** SSH agent forwarding is now opt-in
+  (`SQUAREBOX_FORWARD_SSH_AGENT=1`), so unattended AI agents cannot sign with
+  your loaded keys by default. The choice is recorded in a new `FORMAT=3`
+  Install identity; `FORMAT=1` and `FORMAT=2` state load with forwarding off
+  (ADR 0011). On Bash and Git Bash an older `MOUNT_SSH=1`, which applied only
+  without an agent, is turned off with a note until confirmed again.
+- **Security:** the lifecycle adapters bound container memory and CPU
+  (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`, default `auto`), and
+  Compose defaults to an 8 GB memory limit. `auto` skips a limit the runtime
+  cannot apply.
+- `install.ps1` requires PowerShell 7.2 or newer.
+- **Security:** both installers refuse a Workspace that contains your home or
+  the install directory, sits in a hidden home or system directory (including
+  Windows, Program Files and ProgramData), or (on Windows) overlaps AppData or
+  your PowerShell profile directory, after resolving symlinks and ignoring case
+  on Windows and macOS. These would let container processes change files the host
+  executes.
+- SECURITY.md documents running unattended AI agents: host-side Git hooks in
+  the Workspace, scoped credentials, and server deployment.
 
 ### Fixed
 
@@ -36,9 +66,16 @@
   start after upgrading saves the current ID, so an install that already needed to
   sign in again does so once more. Rootless Podman can't write
   `/etc/machine-id` and is unchanged.
-- `~/.bashrc.local` hook: the image-managed bashrc sources it last, so
-  personal Bash aliases, functions, and exports survive dotfile refreshes and
-  container replacement.
+- Copilot, Gemini, Codex, and Pi keep working when the active Node.js version
+  changes. They are now installed as mise `npm:` tools in their own prefix instead
+  of under one Node.js version, and setup no longer counts a leftover mise shim as
+  an installed assistant. An older global npm copy is removed only after the new
+  install succeeds.
+
+## v1.3.0 — 2026-10-01
+
+### Added
+
 - Explicit, transactional conversion between native PowerShell and Git Bash
   lifecycle adapters without changing squarebox, image, Workspace, or Managed home.
 - Recoverable container replacement: handled late failures restore the prior runnable
@@ -59,9 +96,6 @@
 
 ### Changed
 
-- Docs and installer messages no longer call the environment "the Box": they
-  say squarebox for the whole environment and container for the replaceable
-  runtime container (container replacement, container-tier packages).
 - Herdr uses terminal-safe direct shortcuts while retaining `F12` as a
   compatibility prefix.
 - The selected default shell is exported consistently to child processes.
@@ -73,25 +107,6 @@
   `SQUAREBOX_MOUNT_SSH=1` (or `-MountSsh` on PowerShell). The choice is
   recorded in a new `FORMAT=2` Install identity; `FORMAT=1` state loads as
   opted out. Releases before v1.3 cannot read `FORMAT=2` state (ADR 0010).
-- **Security:** SSH agent forwarding is now opt-in
-  (`SQUAREBOX_FORWARD_SSH_AGENT=1`), so unattended AI agents cannot sign with
-  your loaded keys by default. The choice is recorded in a new `FORMAT=3`
-  Install identity; `FORMAT=1` and `FORMAT=2` state load with forwarding off
-  (ADR 0011). On Bash and Git Bash an older `MOUNT_SSH=1`, which applied only
-  without an agent, is turned off with a note until confirmed again.
-- **Security:** the lifecycle adapters bound container memory and CPU
-  (`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`, default `auto`), and
-  Compose defaults to an 8 GB memory limit. `auto` skips a limit the runtime
-  cannot apply.
-- `install.ps1` requires PowerShell 7.2 or newer.
-- **Security:** both installers refuse a Workspace that contains your home or
-  the install directory, sits in a hidden home or system directory (including
-  Windows, Program Files and ProgramData), or (on Windows) overlaps AppData or
-  your PowerShell profile directory, after resolving symlinks and ignoring case
-  on Windows and macOS. These would let container processes change files the host
-  executes.
-- SECURITY.md documents running unattended AI agents: host-side Git hooks in
-  the Workspace, scoped credentials, and server deployment.
 - **Security:** the image build verifies the GitHub CLI and Eza APT signing
   keys against pinned primary-key fingerprints and fetches the Eza key from an
   immutable commit; a mismatch fails the build.
