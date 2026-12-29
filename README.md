@@ -5,10 +5,9 @@
 Run the same terminal environment on your desktop, server, or Codespace.
 One-line install, interactive setup, and persistent tools and settings.
 
-Squarebox is the environment, not a sandbox: it gives you and your AI assistants
-a well-equipped place to work, on Docker or Podman, with any assistant you like.
-When an agent runs unattended, you can [filter its network and give it its own
-logins](#running-agents-unattended), or pair squarebox with a tool built for isolation.
+Squarebox is the environment, not a sandbox: it gives you and your AI assistants a
+well-equipped place to work, on Docker or Podman. If an agent will run unattended, see
+[how to limit or isolate it](#running-agents-unattended).
 
 ![squarebox first-run setup](demo/squarebox-setup.gif)
 
@@ -173,36 +172,17 @@ See the [aliases](docs/usage.md#aliases),
 Running agents unattended
 -------------------------
 
-By default, an agent in squarebox can reach the whole internet and use every login
-you have saved there. Two opt-in settings narrow that:
+An agent in squarebox can reach the whole internet and use every login you have saved there.
+Before you let one work unsupervised, choose by what worries you:
 
-- **Egress allowlist.** Squarebox can only reach listed hosts. A proxy outside the
-  container enforces this, so an agent can't turn it off.
+| Your concern | Use |
+|--------------|-----|
+| Untrusted code, leaked code, or keys the agent must never see | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/): a separate kernel, a limited network, and keys that can stay on your host |
+| A misled agent misusing your logins | The [agent profile](docs/usage.md#agent-profile): a second squarebox with none of your logins |
 
-  ```bash
-  SQUAREBOX_EGRESS=audit sqrbx-rebuild       # log what would be refused
-  sqrbx-egress denied                        # review it
-  SQUAREBOX_EGRESS=allowlist sqrbx-rebuild   # then enforce
-  ```
-
-  In PowerShell, use `sqrbx-rebuild -Egress audit`. See [filtering egress](docs/usage.md#filtering-egress).
-- **A separate agent squarebox.** A second container with its own empty home, so an
-  agent has only the narrow tokens you create for it. See
-  [agent profile](docs/usage.md#agent-profile).
-
-These limit damage from a misled agent. They don't contain hostile code: squarebox
-shares the host's kernel, and an agent can read any token you give it. Pick by
-what you need:
-
-| You want | Use |
-|----------|-----|
-| The same tools and assistants everywhere | Squarebox |
-| Fewer places a misled agent can send your code | Squarebox with the settings above |
-| Keys the agent never sees, or a separate kernel | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) or [OpenShell](https://github.com/ai-openshell/openshell); an [experimental kit](contrib/sbx/) runs squarebox inside Docker Sandboxes |
-| One command confined, without a container | [sandbox-runtime](https://github.com/anthropic-experimental/sandbox-runtime) |
-
-See the [full comparison](docs/comparison.md) and
-[Running unattended AI agents](SECURITY.md#running-unattended-ai-agents).
+The agent profile isn't a sandbox: the agent can still reach the internet.
+[Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) explains the
+difference, and the [comparison](docs/comparison.md) covers other tools.
 
 Uninstall
 ---------
@@ -222,14 +202,9 @@ See [uninstall options and recovery](docs/usage.md#uninstall-and-recovery).
 Security
 --------
 
-Squarebox is a development environment with access to your mounted files and
-credentials. SSH agent forwarding and SSH-directory mounts require explicit
-opt-in, and squarebox has memory and CPU limits. Outbound network access is
-unrestricted unless you turn on the egress allowlist. If you run AI agents unattended
-(Pi, or the `*-yolo` aliases), read
-[Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) first.
-See [SECURITY.md](SECURITY.md) for SSH access, the trust model, artifact
-verification, and vulnerability reporting.
+Anything running in squarebox can use your workspace and the logins saved there. It gets no
+access to your SSH keys unless you opt in. See [SECURITY.md](SECURITY.md) for what squarebox
+can reach and how to report a vulnerability.
 
 Make it your own
 ----------------

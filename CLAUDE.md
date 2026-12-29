@@ -67,12 +67,12 @@ Publishable versions are `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is
 excluded so the GitHub Release and OCI aliases share one unambiguous identity.
 
 Both adapters persist effective settings. Rebuild functions locate adjacent
-state and reuse paths/runtime/volume/UID/GID/build/channel/SSH and resource-limit, and egress
+state and reuse paths/runtime/volume/UID/GID/build/channel/SSH and resource-limit
 choices. Uninstallers parse that state, verify resource labels, and refuse
-unrelated fixed-name resources. Writers emit `FORMAT=4`; readers also accept
-`FORMAT=3` (lacks `EGRESS`), `FORMAT=2` (also lacks `FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, `CPU_LIMIT`) and
+unrelated fixed-name resources. Writers emit `FORMAT=3`; readers also accept
+`FORMAT=2` (lacks `FORWARD_SSH_AGENT`, `MEMORY_LIMIT`, `CPU_LIMIT`) and
 `FORMAT=1` (also lacks `MOUNT_SSH`), reading absent fields at their schema
-defaults. See ADR 0010, ADR 0011, and ADR 0013 before adding a field.
+defaults. See ADR 0010 and ADR 0011 before adding a field.
 
 On Windows, the format has an aligned closed field set but native
 PowerShell and Git Bash path/profile values are adapter-native; only the creating
@@ -80,10 +80,10 @@ adapter may consume that state. Pre-v1.1 installs need explicit adoption; an
 adopted unlabeled volume also needs force before purge.
 
 The Workspace is read-write to every container process, including unattended agents.
-Both installers refuse a Workspace that resolves to, contains, or overlaps host
-files the host executes (home, install directory, hidden home configuration,
-PowerShell profile, system directories). Keep that guard when changing path
-handling.
+Both installers resolve symlinks and refuse a Workspace that is or contains a
+filesystem root, home, or the install directory, or that sits in a hidden home
+directory. Keep that guard when changing path handling, and keep it to those rules:
+a list of system directories was tried and removed because it could never be complete.
 
 The private Git identity at `.squarebox/identity/git` contains name/email only.
 Never mount, chown, or copy the host's real `~/.config/git`.
@@ -158,15 +158,15 @@ Bash-only contract.
 
 Squarebox is not a hostile-code sandbox. Passwordless `dpkg`/`install` and related
 package operations provide effective container-root authority. Document them as
-operational controls, not a security barrier. See `SECURITY.md` for mount,
-artifact, signing, and reporting details.
+operational controls, not a security barrier. `SECURITY.md` is the short user-facing
+page; artifact trust, signing keys, and container internals are in
+`docs/maintaining.md`. Explain each setting in one place and link to it.
 
-`SQUAREBOX_EGRESS=audit|allowlist` (ADR 0013) puts squarebox on an internal network
-behind a proxy sidecar that runs the same image. Never give squarebox a second network
-or access to the operator list. `egress/default-allowlist` must name every host that
-setup, updates, and supported assistants contact, and `contrib/sbx/squarebox.yaml`
-repeats it; `tests/test-egress-policy.sh` checks both. `scripts/egress-test.sh IMAGE
-[docker|podman]` proves enforcement on a real runtime.
+Agent containment stays out of squarebox. The recommended sandbox is Docker Sandboxes. The
+Compose agent profile (`agent.env.example`, ADR 0013) only gives unattended agents a second
+container with an empty Managed home; don't describe it as limiting anything else.
+`contrib/sbx/squarebox.yaml` must allow every host that setup, updates, and supported
+assistants contact; `tests/test-sbx-kit.sh` checks the hosts named in scripts.
 
 ## Windows and Podman
 

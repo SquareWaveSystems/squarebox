@@ -18,14 +18,13 @@ $Fields = @(
     'IMAGE_ID', 'IMAGE_DIGEST', 'SOURCE_REF', 'SOURCE_COMMIT', 'RELEASE_TAG',
     'REQUESTED_TAG', 'PUID', 'PGID', 'BUILD', 'EDGE', 'SHELL_INIT', 'SHELL_RC',
     'ORIGIN', 'HOME_VOLUME_ADOPTED', 'MOUNT_SSH', 'FORWARD_SSH_AGENT', 'MEMORY_LIMIT',
-    'CPU_LIMIT', 'EGRESS'
+    'CPU_LIMIT'
 )
 # Fields a readable older FORMAT predates; converted state is republished as
 # the equivalent current-format record with these defaults.
 $AbsentFields = @{
-    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
-    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto'; EGRESS = 'open' }
-    '3' = [ordered]@{ EGRESS = 'open' }
+    '1' = [ordered]@{ MOUNT_SSH = '0'; FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
+    '2' = [ordered]@{ FORWARD_SSH_AGENT = '0'; MEMORY_LIMIT = 'auto'; CPU_LIMIT = 'auto' }
 }
 $UserHome = [IO.Path]::GetFullPath($UserHomePath)
 if (-not $InstallDir) { $InstallDir = Join-Path $UserHome 'squarebox' }
@@ -53,7 +52,7 @@ function Read-State([string]$Path) {
             if ($state.Contains($key)) { Fail "field '$key' is not part of FORMAT=$($state.FORMAT)" }
             $state[$key] = $absent[$key]
         }
-        $state.FORMAT = '4'
+        $state.FORMAT = '3'
         # Keep the closed field order when the record is written back.
         $ordered = [ordered]@{}
         foreach ($field in $Fields) { if ($state.Contains($field)) { $ordered[$field] = $state[$field] } }
@@ -64,8 +63,7 @@ function Read-State([string]$Path) {
     if ($state.FORWARD_SSH_AGENT -cnotin @('0', '1')) { Fail 'invalid FORWARD_SSH_AGENT flag' }
     if ($state.MEMORY_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,8}[mg])$') { Fail 'invalid MEMORY_LIMIT' }
     if ($state.CPU_LIMIT -cnotmatch '^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{1,2})$') { Fail 'invalid CPU_LIMIT' }
-    if ($state.EGRESS -cnotin @('open', 'audit', 'allowlist')) { Fail 'invalid EGRESS mode' }
-    if ($state.FORMAT -cne '4' -or $state.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Fail 'invalid FORMAT or INSTALL_ID' }
+    if ($state.FORMAT -cne '3' -or $state.INSTALL_ID -cnotmatch '^[A-Za-z0-9._-]{8,128}$') { Fail 'invalid FORMAT or INSTALL_ID' }
     if ($state.RUNTIME -cnotin @('docker', 'podman')) { Fail 'invalid runtime' }
     if ($state.ORIGIN -cne 'https://github.com/SquareWaveSystems/squarebox.git') { Fail 'noncanonical origin' }
     foreach ($name in @('HOME_VOLUME', 'CONTAINER_NAME')) {
@@ -202,7 +200,6 @@ try {
             "    if (-not `$owner -or `$owner.Trim() -cne '$($State.INSTALL_ID)') { throw 'squarebox Install identity mismatch; refusing to start.' }",
             "    `$running = (& $($State.RUNTIME) inspect -f '{{.State.Running}}' '$($State.CONTAINER_NAME)' 2>`$null)",
             "    if (`$running -and `$running.Trim() -ceq 'true') { & $($State.RUNTIME) stop '$($State.CONTAINER_NAME)' | Out-Null }",
-            $(if ($State.EGRESS -cne 'open') { "    & $($State.RUNTIME) start '$($State.CONTAINER_NAME)-egress' | Out-Null; if (`$LASTEXITCODE -ne 0) { throw 'The egress proxy failed to start.' }" } else { '    # Egress is not filtered.' }),
             "    & $($State.RUNTIME) start -ai '$($State.CONTAINER_NAME)'", '}', 'function squarebox { sqrbx @args }',
             "function sqrbx-rebuild { & '$($InstallDir.Replace("'", "''"))\install.ps1' @args }", 'function squarebox-rebuild { sqrbx-rebuild @args }',
             "function sqrbx-uninstall { & '$($InstallDir.Replace("'", "''"))\uninstall.ps1' @args }", 'function squarebox-uninstall { sqrbx-uninstall @args }', '# <<< squarebox <<<'
@@ -226,7 +223,6 @@ try {
             '  _sq_owner="$("${_sq_runtime}" inspect -f ''{{ index .Config.Labels "io.squarebox.install-id" }}'' "${_sq_container}" 2>/dev/null || true)"',
             '  [ "$_sq_owner" = "$_sq_install_id" ] || { echo "squarebox: Install identity mismatch; refusing to start" >&2; return 1; }',
             '  if [ "$("${_sq_runtime}" inspect -f ''{{.State.Running}}'' "${_sq_container}" 2>/dev/null)" = true ]; then "${_sq_runtime}" stop "${_sq_container}" >/dev/null; fi',
-            $(if ($State.EGRESS -cne 'open') { '  "${_sq_runtime}" start "${_sq_container}-egress" >/dev/null || return 1' } else { '  # Egress is not filtered.' }),
             '  "${_sq_runtime}" start -ai "${_sq_container}"', '}',
             'squarebox() { sqrbx "$@"; }', 'sqrbx-rebuild() { "${_sq_install}/install.sh" "$@"; }', 'squarebox-rebuild() { sqrbx-rebuild "$@"; }',
             'sqrbx-uninstall() { "${_sq_install}/uninstall.sh" "$@"; }', 'squarebox-uninstall() { sqrbx-uninstall "$@"; }'
@@ -241,7 +237,6 @@ try {
         $State.FORWARD_SSH_AGENT = '0'
         Write-Output 'Note: native PowerShell does not forward an SSH agent; FORWARD_SSH_AGENT is now 0. Use -MountSsh for a read-only .ssh mount.'
     }
-    if ($State.EGRESS -cne 'open') { Write-Output 'Note: run sqrbx-rebuild to add the sqrbx-egress command to the converted adapter.' }
     Write-Atomic $StateFile @($Fields | ForEach-Object { "$_=$($State[$_])" })
 } catch {
     foreach ($backup in $backups) {

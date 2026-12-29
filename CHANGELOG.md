@@ -4,13 +4,8 @@
 
 ### Added
 
-- Opt-in egress filtering: `SQUAREBOX_EGRESS=allowlist` (PowerShell: `-Egress`)
-  limits squarebox to listed hosts through a proxy it can't configure, and `audit`
-  logs what would be refused. The new host command `sqrbx-egress` shows and reloads the
-  policy, and `docker-compose.egress.yml` does the same for Compose. The default stays
-  `open`. The Install identity is now `FORMAT=4`; older records still load (ADR 0013).
-- `agent.env.example`: a separate Compose container for unattended agents, with its own
-  empty Managed home and filtered egress, so agents don't share your everyday logins.
+- Agent profile: `agent.env.example` runs a second Compose container for unattended agents,
+  with its own empty Managed home, so your everyday logins aren't in it (ADR 0013).
 - Experimental Docker Sandboxes (`sbx`) kit in `contrib/sbx`. It builds, but has not
   been started under `sbx`.
 - `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
@@ -47,14 +42,19 @@
   Compose defaults to an 8 GB memory limit. `auto` skips a limit the runtime
   cannot apply.
 - `install.ps1` requires PowerShell 7.2 or newer.
-- **Security:** both installers refuse a Workspace that contains your home or
-  the install directory, sits in a hidden home or system directory (including
-  Windows, Program Files and ProgramData), or (on Windows) overlaps AppData or
-  your PowerShell profile directory, after resolving symlinks and ignoring case
-  on Windows and macOS. These would let container processes change files the host
-  executes.
-- SECURITY.md documents running unattended AI agents: host-side Git hooks in
-  the Workspace, scoped credentials, and server deployment.
+- **Security:** both installers refuse a Workspace that is or contains your home or the
+  install directory, or that sits in a hidden directory in your home, after resolving
+  symlinks. These would let container processes change files the host executes.
+- SECURITY.md is now a short page: what squarebox can reach, SSH access, and running
+  unattended AI agents, with Docker Sandboxes as the recommended sandbox. Artifact trust and
+  container internals moved to `docs/maintaining.md`, and Release verification and ownership
+  repair to `docs/usage.md`.
+
+### Removed
+
+- The `*-yolo` aliases. Claude Code now starts in auto mode, which checks actions instead of
+  skipping every check, and you can still pass each assistant's own flag. Existing aliases
+  go away the next time you run `sqrbx-setup ai`.
 
 ### Fixed
 
@@ -71,6 +71,8 @@
   of under one Node.js version, and setup no longer counts a leftover mise shim as
   an installed assistant. An older global npm copy is removed only after the new
   install succeeds.
+
+See the [v1.4 migration guide](docs/releases/v1.4.0.md).
 
 ## v1.3.0 — 2026-10-01
 

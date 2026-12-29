@@ -5,16 +5,6 @@
 ARG GUM_IMAGE=ghcr.io/charmbracelet/gum@sha256:426c1e40739f11083e06d58ffaac910289eeace709a3d9bddcb8d4566140c93c
 FROM ${GUM_IMAGE} AS gum-source
 
-# The egress proxy (ADR 0013) is built from this repository and ships inside the
-# image, so its sidecar runs the same immutable Release digest as the container
-# it filters. The policy tests run here: an image cannot ship a failing filter.
-FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS egress-source
-WORKDIR /src
-COPY egress/ ./
-RUN GOTOOLCHAIN=local go vet ./... \
-	&& GOTOOLCHAIN=local go test ./... \
-	&& CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -ldflags='-s -w' -o /out/egress-proxy .
-
 FROM ubuntu:26.04
 
 # 1. Base Packages & Rust CLI Tools (consolidated, slimmed)
@@ -112,7 +102,7 @@ SHELL ["/bin/bash", "-c"]
 # Signing keys are pinned by full primary-key fingerprint. Each downloaded
 # keyring must contain exactly the expected set of primary keys (subkeys are
 # ignored) before it is trusted as an APT signer; any difference fails the
-# build. To rotate, verify the new fingerprint out-of-band (see SECURITY.md)
+# build. To rotate, verify the new fingerprint out-of-band (docs/maintaining.md)
 # and update the ARG. Values are space-separated, upper-case, 40-hex.
 #   GitHub CLI: https://github.com/cli/cli/blob/trunk/docs/install_linux.md
 #   Eza (deb.gierens.de): key file pinned to an immutable eza commit
@@ -217,11 +207,6 @@ COPY scripts/lib/tool-lib.sh /usr/local/lib/squarebox/tool-lib.sh
 # This is the Candidate's vetted manifest. Runtime image-tier updates must
 # match it; advancing the manifest requires publishing a newer Candidate.
 COPY checksums.txt /usr/local/lib/squarebox/checksums.txt
-
-# Egress filter for SQUAREBOX_EGRESS=audit|allowlist. It runs only in a separate
-# sidecar container; nothing in the dev container can change its policy.
-COPY --from=egress-source /out/egress-proxy /usr/local/lib/squarebox/egress/egress-proxy
-COPY egress/default-allowlist /usr/local/lib/squarebox/egress/default-allowlist
 
 # Image-managed dotfiles also live under a non-volume path so the entrypoint can
 # refresh them into the squarebox-home volume on every start. Without this the

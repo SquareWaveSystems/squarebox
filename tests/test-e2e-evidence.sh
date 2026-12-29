@@ -155,8 +155,7 @@ if grep -Fq 'repos/$GITHUB_REPOSITORY/immutable-releases' "$WORKFLOW"; then
 fi
 for release_doc in \
 	"$ROOT/docs/adr/0002-publish-immutable-release-identities.md" \
-	"$ROOT/CONTRIBUTING.md" \
-	"$ROOT/SECURITY.md"; do
+	"$ROOT/CONTRIBUTING.md"; do
 	grep -Fq 'Protect release tags' "$release_doc"
 	grep -Fq 'immutable' "$release_doc"
 done

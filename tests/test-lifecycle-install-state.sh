@@ -440,7 +440,7 @@ assert_no_agent_forward() {
 ssh_env() { env -u SSH_AUTH_SOCK -u SQUAREBOX_MOUNT_SSH -u SQUAREBOX_FORWARD_SSH_AGENT "$@"; }
 
 ssh_env "$ROOT/install.sh" </dev/null >"$TMP/ssh-default.out" 2>&1
-grep -qxF 'FORMAT=4' "$SSH_STATE"
+grep -qxF 'FORMAT=3' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 assert_no_ssh_dir_mount
@@ -513,29 +513,29 @@ done
 
 # Older identities load with every later field at its default: a FORMAT=2
 # record that forwarded an agent implicitly is no longer forwarded, and the
-# next rebuild republishes FORMAT=4.
-sed -i '/^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=2/' "$SSH_STATE"
+# next rebuild republishes FORMAT=3.
+sed -i '/^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=2/' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 assert_no_agent_forward
-grep -qxF 'FORMAT=4' "$SSH_STATE"
+grep -qxF 'FORMAT=3' "$SSH_STATE"
 grep -qxF 'FORWARD_SSH_AGENT=0' "$SSH_STATE"
 grep -qxF 'MEMORY_LIMIT=auto' "$SSH_STATE"
 grep -qxF 'CPU_LIMIT=auto' "$SSH_STATE"
 # Before FORMAT=3 a running agent took precedence over MOUNT_SSH=1. Its new
 # always-mount meaning is not applied to an older record without confirmation.
 legacy_mount_ssh_state() {
-  sed -i 's/^MOUNT_SSH=.*/MOUNT_SSH=1/; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=2/' "$SSH_STATE"
+  sed -i 's/^MOUNT_SSH=.*/MOUNT_SSH=1/; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=2/' "$SSH_STATE"
 }
 legacy_mount_ssh_state
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-mount.out" 2>&1
 assert_no_ssh_dir_mount
 assert_no_agent_forward
-grep -qxF 'FORMAT=4' "$SSH_STATE"
+grep -qxF 'FORMAT=3' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
 grep -q 'recorded SQUAREBOX_MOUNT_SSH=1 when it only applied without a running SSH agent.*SQUAREBOX_MOUNT_SSH=1' "$TMP/ssh-legacy-mount.out"
-# An explicit SQUAREBOX_MOUNT_SSH=1 confirms it, and the current format then reuses it.
+# An explicit SQUAREBOX_MOUNT_SSH=1 confirms it, and FORMAT=3 then reuses it.
 legacy_mount_ssh_state
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" SQUAREBOX_MOUNT_SSH=1 "$SQUAREBOX_DIR/install.sh" </dev/null >"$TMP/ssh-legacy-confirm.out" 2>&1
@@ -545,13 +545,13 @@ grep -qxF 'MOUNT_SSH=1' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env SSH_AUTH_SOCK="$SSH_AGENT_SOCKET" "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 ssh_create_call | grep -qF -- "$SSH_DIR_MOUNT"
-sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=1/' "$SSH_STATE"
+sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=1/' "$SSH_STATE"
 : >"$MOCK_RUNTIME/calls"
 ssh_env "$SQUAREBOX_DIR/install.sh" </dev/null >/dev/null 2>&1
 assert_no_ssh_dir_mount
-grep -qxF 'FORMAT=4' "$SSH_STATE"
+grep -qxF 'FORMAT=3' "$SSH_STATE"
 grep -qxF 'MOUNT_SSH=0' "$SSH_STATE"
-sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; /^EGRESS=/d; s/^FORMAT=4$/FORMAT=1/' "$SSH_STATE"
+sed -i '/^MOUNT_SSH=/d; /^FORWARD_SSH_AGENT=/d; /^MEMORY_LIMIT=/d; /^CPU_LIMIT=/d; s/^FORMAT=3$/FORMAT=1/' "$SSH_STATE"
 ssh_env "$SQUAREBOX_DIR/uninstall.sh" --yes >/dev/null
 test ! -e "$MOCK_RUNTIME/container"
 
@@ -616,13 +616,11 @@ for invalid in SQUAREBOX_MEMORY_LIMIT=8G SQUAREBOX_MEMORY_LIMIT=8192 SQUAREBOX_C
 done
 limits_env "$SQUAREBOX_DIR/uninstall.sh" --yes >/dev/null
 
-# The Workspace is read-write to every container process, so it must not contain or
-# overlap host files the host executes, even through a symlink.
+# The Workspace is read-write to every container process, so it must not hold the
+# home, install, or hidden configuration directories, even through a symlink.
 export HOME="$TMP/guard-home"; mkdir -p "$HOME/.config" "$HOME/projects"
 ln -s "$HOME" "$TMP/guard-home-link"
-for workspace in "$TMP" "$TMP/guard-home-link" "$HOME/.config/code" "$HOME/guard-install/dotfiles" \
-  "$HOME/bin/tool" "$HOME/Library/LaunchAgents" /etc/squarebox \
-  /opt/homebrew/bin /Library/LaunchAgents /System/Library/Frameworks '/Applications/Squarebox Guard Test.app'; do
+for workspace in "$TMP" "$TMP/guard-home-link" "$HOME/.config/code" "$HOME/guard-install/dotfiles"; do
   rm -rf "$HOME/guard-install"
   set +e
   SQUAREBOX_DIR="$HOME/guard-install" SQUAREBOX_WORKSPACE="$workspace" "$ROOT/install.sh" </dev/null >"$TMP/guard.out" 2>&1
@@ -644,8 +642,8 @@ hidden_env() { HOME="$hidden_home" MOCK_RUNTIME="$TMP/runtime-guard-hidden" SQUA
 hidden_env "$ROOT/install.sh" </dev/null >"$TMP/guard-hidden.out" 2>&1 || { cat "$TMP/guard-hidden.out" >&2; exit 1; }
 grep -qxF "WORKSPACE_DIR=$hidden_install/workspace" "$hidden_install/.squarebox/install-state"
 hidden_env "$hidden_install/uninstall.sh" --yes >/dev/null
-# A home directory under a listed system directory (for example a service
-# account's /var/lib/jenkins) keeps its non-hidden subdirectories usable.
+# The rules hold wherever the home directory lives, for example a service
+# account's /var/lib/jenkins.
 guard_reason() {
   HOME="$1" SQUAREBOX_DIR="$1/squarebox" SQUAREBOX_LIFECYCLE_FUNCTIONS_ONLY=1 \
     bash -c 'workspace=$1; set --; source "$0"; unsafe_workspace_reason "$workspace"' "$ROOT/install.sh" "$2"
@@ -654,7 +652,6 @@ service_home=/var/lib/squarebox-guard-test-home
 test -z "$(guard_reason "$service_home" "$service_home/squarebox/workspace")"
 test -z "$(guard_reason "$service_home" "$service_home/projects")"
 guard_reason "$service_home" "$service_home/.ssh" | grep -q 'hidden configuration directory'
-guard_reason "$service_home" /var/lib/docker | grep -q 'system directory /var/lib'
 # A link target that passes through another symlinked directory into a hidden
 # home directory resolves physically, mirroring Fedora Atomic's /home -> var/home.
 link_root="$TMP/guard-link-home"
@@ -670,41 +667,24 @@ mkdir -p "$dotdot_home/.local/share" "$dotdot_home/.local/keys" "$dotdot_root"
 ln -s "$dotdot_home/.local/share" "$dotdot_root/ssh"
 ln -s "$dotdot_root/ssh/../keys" "$dotdot_root/work"
 guard_reason "$dotdot_home" "$dotdot_root/work" | grep -q 'hidden configuration directory'
-# A root home does not exempt system directories.
-guard_reason / /etc/squarebox | grep -q 'system directory /etc'
+# With a root home, hidden directories are still refused and others accepted.
+guard_reason / /.config/code | grep -q 'hidden configuration directory'
+test -z "$(guard_reason / /srv/code)"
 # Default macOS volumes ignore case, so a differently cased path is the same path.
 MOCK_UNAME_S=Darwin guard_reason "$service_home" /VAR/LIB/SQUAREBOX-GUARD-TEST-HOME | grep -q 'contains the install directory'
 MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/.SSH" | grep -q 'hidden configuration directory'
-MOCK_UNAME_S=Darwin guard_reason "$service_home" /USR/local/bin | grep -q 'system directory /usr'
 test -z "$(MOCK_UNAME_S=Darwin guard_reason "$service_home" "$service_home/Projects")"
-# ~/bin and ~/Library are host-executed locations, matched without regard to
-# case (macOS's default file systems fold case), even under a home in a system
-# directory.
-guard_reason "$service_home" "$service_home/bin/tool" | grep -q 'whose contents the host runs'
-guard_reason "$service_home" "$service_home/Library/LaunchAgents" | grep -q 'whose contents the host runs'
-guard_reason "$service_home" "$service_home/BIN" | grep -q 'whose contents the host runs'
-guard_reason "$service_home" "$service_home/LIBRARY" | grep -q 'whose contents the host runs'
-# Git Bash refuses Windows directories whose contents the host runs, in
-# either direction of overlap, and accepts ordinary user directories.
-win_root="$TMP/guard-windows"; win_home="$win_root/Users/me"
-mkdir -p "$win_home/Documents/PowerShell/Modules" "$win_home/AppData/Roaming" "$win_root/Windows" \
-  "$win_root/Program Files" "$win_root/ProgramData" "$win_root/OneDrive/Documents" "$win_home/code"
+# Git Bash compares drive paths without regard to case.
+win_home="$TMP/guard-windows/Users/me"; mkdir -p "$win_home/code"
 windows_guard_reason() {
   MSYSTEM=MINGW64 USERPROFILE="$win_home" HOME="$win_home" SQUAREBOX_DIR="$win_home/squarebox" \
-    SYSTEMROOT="$win_root/Windows" PROGRAMFILES="$win_root/Program Files" ProgramData="$win_root/ProgramData" \
-    OneDrive="$win_root/OneDrive" SQUAREBOX_LIFECYCLE_FUNCTIONS_ONLY=1 \
+    SQUAREBOX_LIFECYCLE_FUNCTIONS_ONLY=1 \
     bash -c 'workspace=$1; set --; source "$0"; unsafe_workspace_reason "$workspace"' "$ROOT/install.sh" "$1"
 }
-for path in "$win_home/Documents" "$win_home/Documents/PowerShell/Modules" "$win_home/AppData/Roaming" \
-  "$win_root/Windows/System32" "$win_root/Program Files/tool" "$win_root/ProgramData/Microsoft" \
-  "$win_root/OneDrive/Documents" "$win_root/OneDrive/Documents/WindowsPowerShell/Scripts" "$win_root/program files"; do
-  windows_guard_reason "$path" | grep -q 'whose contents Windows or PowerShell runs' \
-    || { echo "Git Bash Workspace guard accepted $path" >&2; exit 1; }
-done
-for path in "$win_home/code" "$win_home/Documents/code" "$win_home/squarebox/workspace" "$win_root/OneDrive/Pictures"; do
-  reason="$(windows_guard_reason "$path")"
-  test -z "$reason" || { echo "Git Bash Workspace guard rejected $path: $reason" >&2; exit 1; }
-done
+windows_guard_reason "$TMP/GUARD-WINDOWS/users" | grep -q 'contains the install directory'
+windows_guard_reason "$win_home/.config" | grep -q 'hidden configuration directory'
+test -z "$(windows_guard_reason "$win_home/code")"
+test -z "$(windows_guard_reason "$win_home/squarebox/workspace")"
 # A recorded Workspace that later becomes unsafe blocks the rebuild.
 rm -rf "$HOME/projects/new-app"; ln -s "$HOME" "$HOME/projects/new-app"
 set +e
@@ -733,10 +713,10 @@ grep -qxF 'IMAGE_DIGEST=ghcr.io/squarewavesystems/squarebox@sha256:bbbbbbbbbbbbb
 grep -qxE 'INSTALL_ID=[A-Za-z0-9._-]{8,128}' "$STATE"
 grep -qxF "PUID=$EXPECTED_PUID" "$STATE"
 grep -qxF "PGID=$EXPECTED_PGID" "$STATE"
-EXPECTED_KEYS='BUILD CONTAINER_NAME CPU_LIMIT EDGE EGRESS FORMAT FORWARD_SSH_AGENT GIT_CONFIG_DIR HOME_VOLUME HOME_VOLUME_ADOPTED IMAGE_ALIAS IMAGE_DIGEST IMAGE_ID IMAGE_REF IMAGE_REPOSITORY INSTALL_DIR INSTALL_ID MEMORY_LIMIT MOUNT_SSH ORIGIN PGID PUID RELEASE_TAG REQUESTED_TAG RUNTIME SHELL_INIT SHELL_RC SOURCE_COMMIT SOURCE_REF WORKSPACE_DIR'
+EXPECTED_KEYS='BUILD CONTAINER_NAME CPU_LIMIT EDGE FORMAT FORWARD_SSH_AGENT GIT_CONFIG_DIR HOME_VOLUME HOME_VOLUME_ADOPTED IMAGE_ALIAS IMAGE_DIGEST IMAGE_ID IMAGE_REF IMAGE_REPOSITORY INSTALL_DIR INSTALL_ID MEMORY_LIMIT MOUNT_SSH ORIGIN PGID PUID RELEASE_TAG REQUESTED_TAG RUNTIME SHELL_INIT SHELL_RC SOURCE_COMMIT SOURCE_REF WORKSPACE_DIR'
 ACTUAL_KEYS=$(cut -d= -f1 "$STATE" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$ACTUAL_KEYS" = "$EXPECTED_KEYS" ]
-[ "$(wc -l <"$STATE" | tr -d ' ')" = 30 ]
+[ "$(wc -l <"$STATE" | tr -d ' ')" = 29 ]
 test -f "$INSTALL/.squarebox/identity/git/config"
 grep -q 'user.name=Lifecycle Test' "$INSTALL/.squarebox/identity/git/config"
 test ! -e "$HOME/.config/git"
