@@ -38,7 +38,7 @@ for arg in "${fpr_args[@]}"; do
 done
 
 # The verifier compares primary-key fingerprints (pub -> following fpr) as an
-# exact set. It lives once in tool-lib.sh, shared with setup's Rex install.
+# exact set. It lives once in tool-lib.sh, shared with the Rex install.
 TOOL_LIB="$ROOT/scripts/lib/tool-lib.sh"
 verifier=$(awk '/^sb_verify_apt_key\(\) \{/{on=1} on{print} on && /^}/{exit}' "$TOOL_LIB")
 [ -n "$verifier" ] || fail "tool-lib.sh does not define sb_verify_apt_key"

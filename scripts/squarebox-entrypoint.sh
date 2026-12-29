@@ -111,13 +111,6 @@ validate_selection_state_dir() {
 # Container-tier packages live in the writable layer and disappear when a container is
 # replaced, while their Selection lives in the Workspace. Ask setup to
 # reconcile only when Observed state is missing or needs a managed migration.
-# Mirrors setup.sh: Rex is observed only as the held vendor package, so an
-# archive package of the same name (Debian's Perl Rex) is reconciled away.
-rex_observed() {
-	command -v rex >/dev/null 2>&1 \
-		&& [ "$(dpkg-query -W -f='${Status}' rex 2>/dev/null || true)" = "hold ok installed" ]
-}
-
 box_reconcile_needed() {
 	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
 	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
@@ -131,8 +124,10 @@ box_reconcile_needed() {
 		grep -Eq '^[[:space:]]*set(-option)?[[:space:]]+-g[[:space:]]+mouse[[:space:]]+(on|off)([[:space:]]|$)' \
 			"$managed_home/.config/tmux/tmux.conf" || return 0
 	fi
+	# Rex lives in the Managed home, so it is missing only when that is new or came from
+	# a release candidate that installed Rex as a system package.
 	if selection_contains "$state/multiplexer" rex; then
-		rex_observed || return 0
+		[ -x "$managed_home/.local/bin/rex" ] || return 0
 	fi
 	if selection_contains "$state/shell" zsh; then
 		command -v zsh >/dev/null 2>&1 || return 0
@@ -157,58 +152,6 @@ reconcile_box_as_current_user() {
 			return 1
 		}
 	fi
-}
-
-# /etc/machine-id lives in the disposable container filesystem and the image ships it
-# empty, so packages that need one (systemd, pulled in by Rex) generate a random
-# ID at every container-tier reconcile. Rex keeps its state, including the enrolled
-# Tailscale node, per machine, so each replaced container looked like a new machine
-# with a signed-out node (ADR 0012). Keep one ID per Managed home instead: write
-# the saved ID to /etc/machine-id before reconciliation, or on first start
-# adopt a valid existing ID (for example a host bind mount) or generate one,
-# and save it. The saved file is read with -L first so root never follows a
-# Managed-home symlink, and it is written through the privilege-drop prefix
-# ("$@") so root never writes into the Managed home. An unwritable
-# /etc/machine-id (a read-only bind mount) is kept as is. Never fails the container start.
-machine_id_valid() {
-	[[ "$1" =~ ^[0-9a-f]{32}$ ]] && [ "$1" != 00000000000000000000000000000000 ]
-}
-
-ensure_machine_id() {
-	local managed_home="${SQUAREBOX_MANAGED_HOME:-/home/dev}"
-	local saved_file="$managed_home/.squarebox-machine-id"
-	local etc_file="${SQUAREBOX_MACHINE_ID_FILE:-/etc/machine-id}"
-	local saved="" current="" id="" uuid="" save=true
-	if [ -L "$saved_file" ]; then
-		echo "squarebox: ignoring saved machine ID because it is a symlink: $saved_file" >&2
-		save=false
-	elif [ -f "$saved_file" ]; then
-		IFS= read -r -n 64 saved < "$saved_file" || true
-		if machine_id_valid "$saved"; then save=false; else saved=""; fi
-	fi
-	if [ -f "$etc_file" ]; then
-		IFS= read -r -n 64 current < "$etc_file" || true
-	fi
-	if [ -n "$saved" ]; then
-		id="$saved"
-	elif machine_id_valid "$current"; then
-		id="$current"
-	else
-		IFS= read -r uuid < /proc/sys/kernel/random/uuid || true
-		id="${uuid//-/}"
-		if ! machine_id_valid "$id"; then
-			echo "squarebox: could not generate a machine ID; leaving $etc_file unchanged" >&2
-			return 0
-		fi
-	fi
-	if [ "$id" != "$current" ] && ! { printf '%s\n' "$id" > "$etc_file"; } 2>/dev/null; then
-		echo "squarebox: $etc_file is not writable; keeping its machine ID" >&2
-		save=false
-	fi
-	if $save && ! "$@" /bin/sh -c 'umask 022 && printf "%s\n" "$1" > "$2"' sh "$id" "$saved_file" 2>/dev/null; then
-		echo "squarebox: could not save the machine ID to $saved_file" >&2
-	fi
-	return 0
 }
 
 # Rex is a session server for the Rex Mac/iOS apps (ADR 0012). When it is
@@ -249,15 +192,12 @@ rex_server_args() {
 	fi
 }
 
-rex_server_wanted() {
-	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
-	selection_contains "$state/multiplexer" rex && rex_observed
-}
-
 start_rex_server() {
-	rex_server_wanted || return 0
+	local state="${SQUAREBOX_STATE_DIR:-/workspace/.squarebox}"
+	local rex="${SQUAREBOX_MANAGED_HOME:-/home/dev}/.local/bin/rex"
+	selection_contains "$state/multiplexer" rex && [ -x "$rex" ] || return 0
 	rex_server_args
-	if ! "$@" rex "${REX_SERVER_ARGS[@]}" >/dev/null 2>&1; then
+	if ! "$@" "$rex" "${REX_SERVER_ARGS[@]}" >/dev/null 2>&1; then
 		echo "squarebox: Rex server failed to start; run 'rex server start' to see why" >&2
 	fi
 	return 0
@@ -308,9 +248,6 @@ if [ "$(id -u)" = "0" ]; then
 	# updates reach upgraded containers — issue #89. Done as root, before the
 	# privilege drop, so refreshed files can be chowned to the resolved dev user.
 	/usr/local/lib/squarebox/refresh-dotfiles.sh "$PUID:$PGID"
-
-	# Before reconciliation, so packages installed there keep this ID.
-	ensure_machine_id setpriv --reuid "$PUID" --regid "$PGID" --init-groups --
 
 	if box_reconcile_needed; then
 		echo "squarebox: reconciling saved container-tier selections..."

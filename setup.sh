@@ -1947,104 +1947,13 @@ install_herdr() {
 	run_with_spinner "Installing Herdr..." _install_herdr_inner
 }
 
-# Rex (Superlogical) is published only through the vendor's signed APT
-# repository, not GitHub releases (ADR 0012). The repository is never added to
-# squarebox's system sources: an unrelated vendor outage must not break container-tier
-# apt_install calls. Instead an unprivileged, private APT configuration (its
-# own source list, keyring, lists and cache under SB_TMPDIR) authenticates the
-# signed index and downloads exactly one rex .deb, which is then installed
-# through apt_install like the verified PowerShell .deb. The signing key is
-# trusted only when its primary-key fingerprint set matches the pin exactly.
-# To rotate, verify the new fingerprint out-of-band (docs/maintaining.md).
-SB_REX_APT_URL="https://pkgs.superlogical.com/rex/apt"
-SB_REX_APT_SUITE="stable"
-SB_REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
-SB_REX_KEY_FINGERPRINTS="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
-
-_install_rex_inner() {
-	local work log deb package
-	local -a debs apt_opts
-	work=$(mktemp -d "$SB_TMPDIR/rex.XXXXXX") || return 1
-	mkdir -p "$work/lists/partial" "$work/cache/archives/partial" \
-		"$work/etc/sources.list.d" "$work/etc/preferences.d" "$work/download" || return 1
-	mkdir -m 700 "$work/gnupg" || return 1
-
-	if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$work/rex.asc" "$SB_REX_KEY_URL"; then
-		echo "Error: failed to download the Rex APT signing key from $SB_REX_KEY_URL" >&2
-		return 1
-	fi
-	sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS" "$work/gnupg" || return 1
-	if ! GNUPGHOME="$work/gnupg" gpg --batch --yes --dearmor -o "$work/rex.gpg" < "$work/rex.asc"; then
-		echo "Error: could not convert the verified Rex APT signing key" >&2
-		return 1
-	fi
-	printf 'deb [signed-by=%s] %s %s main\n' "$work/rex.gpg" "$SB_REX_APT_URL" "$SB_REX_APT_SUITE" \
-		> "$work/etc/rex.list" || return 1
-
-	apt_opts=(
-		-o "Dir::Etc::SourceList=$work/etc/rex.list"
-		-o "Dir::Etc::SourceParts=$work/etc/sources.list.d"
-		-o "Dir::Etc::Preferences=$work/etc/preferences"
-		-o "Dir::Etc::PreferencesParts=$work/etc/preferences.d"
-		-o "Dir::State::Lists=$work/lists"
-		-o "Dir::Cache=$work/cache"
-		-o "Dir::Cache::pkgcache="
-		-o "Dir::Cache::srcpkgcache="
-		-o "APT::Sandbox::User=$(id -un)"
-		-o "Debug::NoLocking=1"
-		-o "Acquire::Languages=none"
-		-o "Acquire::AllowInsecureRepositories=false"
-		-o "Acquire::AllowDowngradeToInsecureRepositories=false"
-		-o "APT::Get::AllowUnauthenticated=false"
-	)
-	# Index authentication (InRelease signature against the pinned keyring) and
-	# the .deb's hash against that authenticated index are enforced by APT.
-	if ! log=$(apt-get "${apt_opts[@]}" -qq update 2>&1); then
-		echo "Error: Rex APT index refresh or signature verification failed" >&2
-		printf '%s\n' "$log" | tail -30 >&2
-		return 1
-	fi
-	if ! log=$(cd "$work/download" && apt-get "${apt_opts[@]}" -qq download rex 2>&1); then
-		echo "Error: failed to download an authenticated Rex package" >&2
-		printf '%s\n' "$log" | tail -30 >&2
-		return 1
-	fi
-	debs=("$work"/download/rex_*.deb)
-	if [ "${#debs[@]}" -ne 1 ] || [ ! -f "${debs[0]}" ] || [ -L "${debs[0]}" ]; then
-		echo "Error: expected exactly one downloaded Rex package" >&2
-		return 1
-	fi
-	deb=${debs[0]}
-	package=$(dpkg-deb -f "$deb" Package 2>/dev/null) || package=""
-	[ "$package" = rex ] || { echo "Error: downloaded package is not rex: ${package:-<unreadable>}" >&2; return 1; }
-
-	# --allow-downgrades replaces a same-named archive package (Debian's Perl
-	# Rex, 1.14.x) that would otherwise outrank the vendor's 1.0.x.
-	apt_install --allow-downgrades "$deb" || return 1
-	# The vendor repository is not a system source, so system APT sees the
-	# installed package only by its generic name. Hold it so `apt upgrade`
-	# cannot replace the server with that archive package.
-	if ! log=$(sudo -n apt-mark hold rex 2>&1); then
-		echo "Error: could not hold the Rex package against archive upgrades" >&2
-		printf '%s\n' "$log" >&2
-		return 1
-	fi
-	rex_observed || { echo "Error: Rex not observable after install" >&2; return 1; }
-}
-
-# Observed only when the held vendor package provides `rex`: an unheld package
-# may be the unrelated archive `rex`, which reconciliation replaces.
-rex_observed() {
-	command -v rex >/dev/null 2>&1 \
-		&& [ "$(dpkg-query -W -f='${Status}' rex 2>/dev/null)" = "hold ok installed" ]
-}
-
+# Rex installs into ~/.local/bin from its vendor's signed APT repository (tool-lib.sh).
 install_rex() {
-	if rex_observed; then
+	if [ -x "$HOME/.local/bin/rex" ]; then
 		echo "Rex already installed, skipping."
 		return 0
 	fi
-	run_with_spinner "Installing Rex..." _install_rex_inner
+	run_with_spinner "Installing Rex..." sb_rex_install
 }
 
 # Tailscale exposure is a separate, explicit opt-in recorded as a Managed-home
@@ -2125,7 +2034,7 @@ for mux in $(echo "$mux_list" | tr ',' ' '); do
 			elif $SB_BOX_RECONCILE; then
 				# Container start must not depend on the vendor repository (ADR 0012):
 				# keep the Selection and retry at the next start or sqrbx-setup.
-				echo "WARNING: Rex could not be reinstalled; the container starts without it." >&2
+				echo "WARNING: Rex could not be installed; the container starts without it." >&2
 				committed_mux+=("rex")
 			else
 				record_failure "Rex installation failed; new Selection was not committed"

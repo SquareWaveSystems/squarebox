@@ -8,13 +8,11 @@
   with its own empty Managed home, so your everyday logins aren't in it (ADR 0013).
 - Experimental Docker Sandboxes (`sbx`) kit in `contrib/sbx`. It builds, but has not
   been started under `sbx`.
-- `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
-  installed from Superlogical's signed APT repository through a private APT
-  configuration with a pinned signing-key fingerprint, and the vendor
-  repository is never added to squarebox's system sources. The package is held so
-  `apt upgrade` cannot swap in the archive's unrelated `rex`, and a vendor
-  outage never stops a container from starting. It is started with squarebox and is
-  socket-only unless you opt in to serving it over Tailscale (ADR 0012).
+- `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It comes from
+  Superlogical's signed APT repository, with a pinned signing key, and lives in
+  `~/.local/bin`, so it survives rebuilds; `sqrbx-update` updates it. It starts with
+  squarebox and is reachable only from inside unless you opt in to serving it over
+  Tailscale (ADR 0012).
 - Rex tailnet device name: the first line of `~/.squarebox-rex-tailscale`, if
   any, is passed as `--tailscale-hostname` at every container start, so a container can
   join the tailnet under a name that says where it runs instead of reverting
@@ -58,14 +56,6 @@
 
 ### Fixed
 
-- Rex stays signed in to Tailscale across container replacement. The image's empty
-  `/etc/machine-id` was filled with a random ID at every reconcile, so Rex
-  treated each new container as a new machine and started a signed-out node. The
-  entrypoint now keeps one machine ID per Managed home
-  (`~/.squarebox-machine-id`) and restores it before reconciliation. The first
-  start after upgrading saves the current ID, so an install that already needed to
-  sign in again does so once more. Rootless Podman can't write
-  `/etc/machine-id` and is unchanged.
 - Copilot, Gemini, Codex, and Pi keep working when the active Node.js version
   changes. They are now installed as mise `npm:` tools in their own prefix instead
   of under one Node.js version, and setup no longer counts a leftover mise shim as

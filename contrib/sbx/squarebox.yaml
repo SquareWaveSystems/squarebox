@@ -23,6 +23,7 @@ capabilities:
           - "security.ubuntu.com"
           - "ports.ubuntu.com"
           - "pkgs.superlogical.com"
+          - "dl.superlogical.com"
           - "mise.jdx.dev"
           - "mise-versions.jdx.dev"
           - "mise.en.dev"

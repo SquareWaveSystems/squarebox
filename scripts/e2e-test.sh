@@ -288,7 +288,7 @@ suite_setup_editors() {
 	echo "tmux,zellij,herdr,rex" > /workspace/.squarebox/multiplexer
 	run_test "3.8d0 rex setup completes" /usr/local/lib/squarebox/setup.sh --reconcile-selection multiplexers </dev/null
 	run_test "3.8d rex installed" command -v rex
-	run_test_grep "3.8d2 rex package is held against archive upgrades" "^rex$" apt-mark showhold
+	run_test "3.8d2 rex is installed in the Managed home" test -x "$HOME/.local/bin/rex"
 	# Without the Managed-home opt-in marker the server is socket-only.
 	run_test "3.8e rex server starts" rex server start --log-format text
 	run_test_grep "3.8f rex server is not on the tailnet by default" "tailscale: disabled" rex server status

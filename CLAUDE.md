@@ -124,6 +124,8 @@ in `scripts/squarebox-update.sh`. The awk reader avoids requiring yq to install
 yq. Gum is the sole OCI-sourced exception: Dockerfile pins its exact upstream
 multi-architecture digest and asserts the reviewed version/commit, while
 `tests/test-gum-image-policy.sh` rejects mutable or unreviewed references.
+Rex is the sole vendor-APT exception: `tool-lib.sh` copies its programs from the
+authenticated `.deb` into `~/.local/bin`, never as a system package (ADR 0012).
 
 `scripts/lib/tool-lib.sh` is the deep artifact-install module. Its interface
 must remain fail-closed across metadata validation, download, verification,

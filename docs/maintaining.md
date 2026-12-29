@@ -12,8 +12,8 @@ Reference for maintainers and auditors. Users should start with
 | Image: binaries | Official GitHub Releases | Pinned SHA-256, checked against GitHub's asset digest when pins are refreshed | Pinned in the Candidate |
 | Image: APT packages | Ubuntu archive; GitHub CLI and Eza repositories during the build only | APT signatures; vendor signing keys pinned by full fingerprint | Repository version |
 | Container: packages | Ubuntu archive | APT signatures | Reconciled when selected |
-| Container: Rex | Superlogical's APT repository, through a private APT configuration ([ADR 0012](adr/0012-rex-server-from-a-private-signed-apt-source.md)) | APT signature and package hash; signing key pinned by full fingerprint | Current `stable` when installed or reconciled |
 | Managed home: GitHub tools | Official GitHub Releases | Exact tag and asset name; GitHub's SHA-256 asset digest | Latest or a named release |
+| Managed home: Rex | Superlogical's APT repository, through a private APT configuration ([ADR 0012](adr/0012-rex-server-from-a-private-signed-apt-source.md)) | APT signature and package hash; signing key pinned by full fingerprint | Current `stable` on setup or update |
 | Managed home: Git sources (LazyVim, Oh My Zsh, Zsh plugins) | Official GitHub repositories | Default branch resolved to a commit SHA, then that exact commit fetched and checked | Resolved only during setup or reconcile |
 | Managed home: npm assistants | npm registry | npm integrity metadata | On setup or update |
 | Managed home: Claude Code | Anthropic's HTTPS installer | HTTPS and the installer's exit status | On setup or update |
@@ -47,7 +47,7 @@ APT, or `dpkg`. A failed `dpkg` run may already have changed the package databas
 ## Rotating a pinned signing key
 
 The pins are `GH_CLI_KEY_FINGERPRINTS` and `EZA_KEY_FINGERPRINTS` in the `Dockerfile`, and
-`SB_REX_KEY_FINGERPRINTS` in `setup.sh`. Each downloaded keyring must hold exactly the
+`SB_REX_KEY_FINGERPRINTS` in `scripts/lib/tool-lib.sh`. Each downloaded keyring must hold exactly the
 pinned set of primary keys; subkeys are not compared.
 
 1. Get the new key and run `gpg --show-keys --with-colons` on it.
