@@ -72,6 +72,8 @@
   an installed assistant. An older global npm copy is removed only after the new
   install succeeds.
 
+See the [v1.4 migration guide](docs/releases/v1.4.0.md).
+
 ## v1.3.0 — 2026-10-01
 
 ### Added
