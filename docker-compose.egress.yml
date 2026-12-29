@@ -4,7 +4,7 @@
 # newer for the isolated gateway.
 #
 # squarebox's only network is internal, so the proxy is its only route out.
-# See SECURITY.md, "Filtering egress", for what this does and does not stop.
+# See SECURITY.md, "What the agent profile does", for what this does not stop.
 
 services:
   squarebox:

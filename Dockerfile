@@ -112,7 +112,7 @@ SHELL ["/bin/bash", "-c"]
 # Signing keys are pinned by full primary-key fingerprint. Each downloaded
 # keyring must contain exactly the expected set of primary keys (subkeys are
 # ignored) before it is trusted as an APT signer; any difference fails the
-# build. To rotate, verify the new fingerprint out-of-band (see SECURITY.md)
+# build. To rotate, verify the new fingerprint out-of-band (docs/maintaining.md)
 # and update the ARG. Values are space-separated, upper-case, 40-hex.
 #   GitHub CLI: https://github.com/cli/cli/blob/trunk/docs/install_linux.md
 #   Eza (deb.gierens.de): key file pinned to an immutable eza commit
@@ -218,7 +218,7 @@ COPY scripts/lib/tool-lib.sh /usr/local/lib/squarebox/tool-lib.sh
 # match it; advancing the manifest requires publishing a newer Candidate.
 COPY checksums.txt /usr/local/lib/squarebox/checksums.txt
 
-# Egress filter for SQUAREBOX_EGRESS=audit|allowlist. It runs only in a separate
+# Egress filter for docker-compose.egress.yml. It runs only in a separate
 # sidecar container; nothing in the dev container can change its policy.
 COPY --from=egress-source /out/egress-proxy /usr/local/lib/squarebox/egress/egress-proxy
 COPY egress/default-allowlist /usr/local/lib/squarebox/egress/default-allowlist

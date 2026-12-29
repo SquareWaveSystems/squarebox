@@ -1963,7 +1963,7 @@ install_herdr() {
 # signed index and downloads exactly one rex .deb, which is then installed
 # through apt_install like the verified PowerShell .deb. The signing key is
 # trusted only when its primary-key fingerprint set matches the pin exactly.
-# To rotate, verify the new fingerprint out-of-band (see SECURITY.md).
+# To rotate, verify the new fingerprint out-of-band (docs/maintaining.md).
 SB_REX_APT_URL="https://pkgs.superlogical.com/rex/apt"
 SB_REX_APT_SUITE="stable"
 SB_REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"

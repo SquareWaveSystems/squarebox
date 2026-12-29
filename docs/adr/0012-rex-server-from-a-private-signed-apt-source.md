@@ -104,7 +104,7 @@ do not apply).
 Trust in Rex rests on the vendor's signing key. The pinned fingerprint was
 cross-checked only against the vendor's own published key files and install
 script. Rotating it requires the same out-of-band confirmation as the other
-pinned APT keys (see SECURITY.md).
+pinned APT keys (see `docs/maintaining.md`).
 
 Rex is not in the tool registry, so `sqrbx-update` does not upgrade it. Each container
 replacement reinstalls the current `stable` release through reconciliation.

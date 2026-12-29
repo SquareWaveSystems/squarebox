@@ -6,15 +6,18 @@
 - [Advanced installation](#advanced-installation)
 - [Windows installation](#windows-installation)
 - [Server deployment](#server-deployment)
+- [Agent profile](#agent-profile)
 - [Shell configuration](#shell-configuration)
 - [Editor configuration](#editor-configuration)
 - [SDK configuration](#sdk-configuration)
 - [Help and reconfiguration](#help-and-reconfiguration)
 - [Aliases](#aliases)
+- [Rex server](#rex-server)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Updates and rebuilds](#updates-and-rebuilds)
 - [Dev Containers and Codespaces](#dev-containers-and-codespaces)
 - [Uninstall and recovery](#uninstall-and-recovery)
+- [Verify a Release](#verify-a-release)
 
 ## Installing Docker
 
@@ -37,40 +40,52 @@ running before you continue.
 
 ## Advanced installation
 
-Stable resolves the latest published GitHub Release and pulls the immutable
-image digest recorded in its `release.json`. Raw Git tags are not installable
-stable releases. An explicit `SQUAREBOX_TAG=v…` resolves that published Release
-and its matching source revision. Edge builds the latest commit on `main`. To
-build a published Release from source instead of pulling, pass `--build`.
+By default the installer pulls the latest published Release. To read the script before you
+run it:
 
-Install edge from Bash:
+```bash
+(
+  set -euo pipefail
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  curl -fsSLo "$tmp/install.sh" \
+    https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.sh
+  less "$tmp/install.sh"
+  bash "$tmp/install.sh"
+)
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--build` | Build the Release from source instead of pulling it |
+| `--edge` | Build the latest commit on `main` |
+| `--adopt` | Take over an installation made before v1.1 (needed once) |
+| `--verbose` | Show full build, pull, and Git output |
+
+To pass a flag to the one-line installer:
 
 ```bash
 curl -fsSL https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.sh | bash -s -- --edge
 ```
 
-If the install fails or you want to see the full build/pull and git output,
-re-run with `--verbose`.
-
-Flags: `--build` (build from source), `--edge` (latest `main`), `--adopt`
-(one-time migration of a legacy installation), and `--verbose`.
+You can also set these variables. The installer remembers them, so `sqrbx-rebuild` reuses
+your choices.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `SQUAREBOX_DIR` | `~/squarebox` | Install location (repo + workspace). Point at durable storage on hosts where `$HOME` is volatile — e.g. Unraid `/mnt/user/appdata/squarebox`. |
-| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host path mounted as `/workspace`. Must be a dedicated project directory: the installer refuses one that contains your home or the install directory, or sits in a hidden home directory, `~/bin`, `~/Library`, or a system directory (including `/opt` and the macOS `/Library`, `/System`, and `/Applications`). See [Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents). |
-| `SQUAREBOX_TAG` | latest published stable | Published Release to install (for example `v1.2.1`). Tags use `vMAJOR.MINOR.PATCH[-prerelease]`; build metadata is not published. |
-| `SQUAREBOX_IMAGE` | value from `release.json` | Optional image-repository override for development/testing. |
-| `SQUAREBOX_BUILD` | `0` | `1` is equivalent to `--build`. |
-| `PUID` / `PGID` | invoking Linux user | Host uid/gid that should own bind-mounted files. Unprivileged Linux installs must match the invoking account. Root-run rootful runtimes, including Docker or Podman on NAS and Unraid, may override these (typically `99` / `100`); rootless Podman also requires the invoking host identity. |
-| `SQUAREBOX_RUNTIME` | auto | Force `docker` or `podman`. |
-| `SQUAREBOX_HOME_VOLUME` | `squarebox-home` | Name of the named volume backing `/home/dev`. |
-| `SQUAREBOX_EDGE` | `0` | `1` is equivalent to `--edge`. |
-| `SQUAREBOX_FORWARD_SSH_AGENT` | `0` | `1` forwards your running SSH agent (Bash/POSIX and Git Bash only), with read-only `~/.ssh/config` and `known_hosts`. Every container process, including AI agents, can then sign with your loaded keys; prefer keys added with `ssh-add -c`. Recorded for rebuilds; set `0` to turn it back off. |
-| `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts your host `~/.ssh` directory, **private keys included**, read-only into squarebox when no SSH agent is forwarded. Recorded for rebuilds; set `0` to turn it back off. See [SSH access](../SECURITY.md#ssh-access). |
-| `SQUAREBOX_MEMORY_LIMIT` | `auto` | Container memory limit, such as `8g` or `4096m`. `auto` uses three quarters of the runtime's memory; `0` removes the limit. Recorded for rebuilds (PowerShell: `-MemoryLimit`). |
-| `SQUAREBOX_CPU_LIMIT` | `auto` | Container CPU limit, such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. Recorded for rebuilds (PowerShell: `-CpuLimit`). |
-| `SQUAREBOX_EGRESS` | `open` | `allowlist` limits outbound traffic to listed hosts; `audit` allows everything but logs what `allowlist` would refuse. Recorded for rebuilds (PowerShell: `-Egress`). See [Filtering egress](#filtering-egress). |
+| `SQUAREBOX_DIR` | `~/squarebox` | Install location. Use durable storage if your home directory isn't, such as `/mnt/user/appdata/squarebox` on Unraid. |
+| `SQUAREBOX_WORKSPACE` | `$SQUAREBOX_DIR/workspace` | Host directory mounted at `/workspace`. Use a dedicated project directory; [some paths are refused](../SECURITY.md#the-workspace-can-change-what-the-host-runs). |
+| `SQUAREBOX_TAG` | latest stable | Release to install, such as `v1.2.1`. Rebuilds stay on it until you set `latest`. |
+| `SQUAREBOX_IMAGE` | from the Release | Image repository, for development and testing. |
+| `SQUAREBOX_BUILD` | `0` | `1` is the same as `--build`. |
+| `SQUAREBOX_EDGE` | `0` | `1` is the same as `--edge`. |
+| `SQUAREBOX_RUNTIME` | detected | `docker` or `podman`. |
+| `SQUAREBOX_HOME_VOLUME` | `squarebox-home` | Volume that holds `/home/dev`. |
+| `SQUAREBOX_MEMORY_LIMIT` | `auto` | Such as `8g` or `4096m`. `auto` is three quarters of the runtime's memory; `0` removes the limit. PowerShell: `-MemoryLimit`. |
+| `SQUAREBOX_CPU_LIMIT` | `auto` | Such as `4` or `2.5`. `auto` leaves one CPU for the host; `0` removes the limit. PowerShell: `-CpuLimit`. |
+| `SQUAREBOX_FORWARD_SSH_AGENT` | `0` | `1` forwards your SSH agent. See [SSH access](../SECURITY.md#ssh-access). |
+| `SQUAREBOX_MOUNT_SSH` | `0` | `1` mounts `~/.ssh`, **private keys included**. See [SSH access](../SECURITY.md#ssh-access). |
+| `PUID` / `PGID` | your user (Linux) | Owner of files on the host. Only an install run as root can change these, for example to `99` / `100` on Unraid. |
 
 **Non-interactive provisioning** — set any of these to a comma-separated list to
 pre-select a toolset and install it without prompts (handy for servers and
@@ -92,48 +107,28 @@ curl -fsSL https://github.com/SquareWaveSystems/squarebox/releases/latest/downlo
   | env SQUAREBOX_AI=claude SQUAREBOX_SDKS=node,python bash
 ```
 
-Each successful v1.1-or-newer install records its effective lifecycle settings at
-`<SQUAREBOX_DIR>/.squarebox/install-state` (mode 0600 on POSIX; inherited
-current-user install-directory ACL on native Windows). Rebuild and uninstall
-parse this file as data; they do not reconstruct defaults or source it as shell
-code. Release pulls record an immutable image digest; source/edge builds record
-their local image ID/reference. Existing pre-v1.1 checkouts require a one-time
-reviewed `--adopt`/`-Adopt`.
+The settings are stored in `<SQUAREBOX_DIR>/.squarebox/install-state`. Don't edit that file
+by hand.
 
 ## Windows installation
 
-Windows users can install directly from PowerShell - no Git Bash required.
-This handles Release resolution, pull/build, container creation, and PowerShell functions
-(`sqrbx`, `squarebox`, etc.) natively:
+In PowerShell 7.2 or newer:
 
     irm https://github.com/SquareWaveSystems/squarebox/releases/latest/download/install.ps1 | iex
 
-Once installed, you can re-run or pass flags from the local copy:
+That form can't take flags. After the first install, run the local copy instead:
 
-    .\install.ps1              # re-install / update
-    .\install.ps1 -Edge        # latest main instead of latest release
-    .\install.ps1 -Build       # build the resolved source locally
-    .\install.ps1 -Adopt       # migrate a legacy pre-v1.1 installation
-    .\install.ps1 -MountSsh    # opt in to mounting %USERPROFILE%\.ssh read-only
+    .\install.ps1              # reinstall or update
+    .\install.ps1 -Edge        # build the latest main
+    .\install.ps1 -Build       # build the Release from source
+    .\install.ps1 -Adopt       # take over an installation made before v1.1
+    .\install.ps1 -MountSsh    # mount %USERPROFILE%\.ssh read-only
 
-> **Note:** `irm ... | iex` does not support flags - PowerShell interprets them
-> as arguments to `Invoke-Expression`, not the script. Use the local
-> `.\install.ps1` form for `-Edge`, `-Build`, `-Adopt`, or `-MountSsh`.
-> PowerShell streams runtime and Git failures directly by default.
+You can also use the Bash installer from Git Bash, which can forward an SSH agent. Install,
+rebuild, and uninstall from the same one: cross-adapter state consumption is rejected. To
+switch, run this from PowerShell 7:
 
-> **Windows adapter boundary:** Keep install, rebuild, and uninstall on the
-> adapter that created the Install identity. Native PowerShell and Git Bash
-> use the same Install identity field names, but their native path and
-> shell-profile values are not interchangeable;
-> cross-adapter state consumption is rejected.
-> Native PowerShell does not forward `SSH_AUTH_SOCK` and mounts
-> `%USERPROFILE%\.ssh` read-only only when you opt in with `-MountSsh` or
-> `SQUAREBOX_MOUNT_SSH=1`. The separate Git Bash adapter supports opt-in SSH
-> agent-socket forwarding (`SQUAREBOX_FORWARD_SSH_AGENT=1`) with its Bash
-> lifecycle.
-> Use `./scripts/migrate-windows-adapter.ps1 -Target PowerShell` or
-> `-Target GitBash` from PowerShell 7 for an explicit cross-adapter migration.
-> Normal installers and uninstallers continue to reject foreign adapter state.
+    ./scripts/migrate-windows-adapter.ps1 -Target PowerShell    # or -Target GitBash
 
 ## Server deployment
 
@@ -158,123 +153,86 @@ lives on the host at the workspace path. To update, pull a newer tag and
 `docker compose up -d`. The published image is multi-arch (amd64 + arm64), so it
 also runs on ARM NAS/VPS hosts.
 
-> **Unraid note:** the host's `/root` is tmpfs and wiped on reboot, so a raw
-> `curl | bash` install there won't persist. Either use compose (above) with the
-> workspace path under `/mnt/user/appdata`, or run the installer with
-> `SQUAREBOX_DIR` and `SQUAREBOX_WORKSPACE` pointed at appdata.
+The `latest` tag moves. To stay on one Release, set `SQUAREBOX_IMAGE_REF` to the `image_ref`
+in its `release.json`.
 
-### Agent profile
+On a shared server, give each user their own container under rootless Docker or Podman.
+Anyone who can run `docker exec` against rootful Docker is effectively root on the host.
 
-`agent.env.example` defines a second Compose container for unattended agents. It has
-its own name, Workspace, and Managed home, and filters egress. Because the home
-starts empty, an agent there can't use your everyday GitHub or assistant logins:
+> **Unraid:** `/root` is cleared on reboot, so a plain `curl | bash` install is lost. Use
+> Compose with a workspace under `/mnt/user/appdata`, or point `SQUAREBOX_DIR` and
+> `SQUAREBOX_WORKSPACE` there. Never use all of `/mnt/user` or `/boot` as the workspace.
 
-    cp agent.env.example agent.env      # set SQUAREBOX_WORKSPACE to one project
+## Agent profile
+
+A second squarebox for AI agents that run unattended. It has its own empty home, so your
+everyday logins aren't in it, and it can only reach listed hosts. It limits what a misled
+agent can do, but it isn't a sandbox: see
+[Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents) for what it
+does and doesn't stop.
+
+It needs Docker 28 or newer with Compose, and runs beside your normal squarebox:
+
+    cd ~/squarebox                    # or any clone of this repository
+    cp agent.env.example agent.env    # then set SQUAREBOX_WORKSPACE to one project
     docker compose --env-file agent.env up -d
     docker compose --env-file agent.env exec -u dev squarebox bash
 
-Inside, run `sqrbx-setup`, then sign in with credentials made for this container:
-see [Scoped credentials for unattended agents](../SECURITY.md#scoped-credentials-for-unattended-agents).
+Choose a workspace outside `~/squarebox`, because `sqrbx-uninstall --purge` deletes that
+directory. Inside the container, run `sqrbx-setup`, then sign in with
+[tokens made for this agent](../SECURITY.md#what-the-agent-profile-does).
 
-It runs beside an installer-managed squarebox. `docker compose --env-file agent.env
-down -v` removes it, its home, and every login in it.
+### Allowing more hosts
 
-## Filtering egress
+[`egress/default-allowlist`](../egress/default-allowlist) already covers squarebox's setup
+and updates, common package registries, and the supported assistants. To see what was
+refused:
 
-With `SQUAREBOX_EGRESS=allowlist`, squarebox can only reach listed hosts, through a
-proxy container that it can't configure. Start with `audit`, which refuses only
-[addresses that are never allowed](../SECURITY.md#filtering-egress) and logs the rest:
+    docker compose --env-file agent.env logs --no-log-prefix egress | grep DENY
 
-    SQUAREBOX_EGRESS=audit sqrbx-rebuild
-    # ...work normally for a while...
-    sqrbx-egress denied                       # what allowlist would refuse
-    SQUAREBOX_EGRESS=allowlist sqrbx-rebuild
-
-The mode is recorded, so later rebuilds keep it. `SQUAREBOX_EGRESS=open` turns it off.
-In PowerShell, use `sqrbx-rebuild -Egress audit`.
-
-Run these on the host:
-
-| Command | Purpose |
-|---------|---------|
-| `sqrbx-egress status` | Show the mode and check the proxy |
-| `sqrbx-egress denied` | Count refused (or would-be refused) hosts |
-| `sqrbx-egress log [-f]` | Show every decision |
-| `sqrbx-egress reload` | Apply changes to your allowlist |
-
-[`egress/default-allowlist`](../egress/default-allowlist) ships in the image and covers
-squarebox's own setup and updates, common package registries, and the supported
-assistants. Add your own hosts to `~/squarebox/.squarebox/egress-allowlist`, one per
-line, then run `sqrbx-egress reload`:
+To add hosts, run `cp egress/allowlist.example agent-allowlist`, set
+`SQUAREBOX_EGRESS_ALLOWLIST=./agent-allowlist` in `agent.env`, and list one per line:
 
     registry.example.com          # ports 80 and 443
     *.internal.example.com        # subdomains, not internal.example.com itself
     git.example.com:8443          # one specific port
 
-A typing mistake in that file stops the proxy and leaves squarebox offline, rather
-than applying part of the list.
+Run `docker compose --env-file agent.env up -d` once to use the new file, and
+`docker compose --env-file agent.env restart egress` after each later edit. A mistake in the
+file stops the proxy and leaves the container offline.
 
-Know before you turn it on:
+If you don't know which hosts you need, set `SQUAREBOX_EGRESS=audit` for a while. It allows
+unlisted hosts and logs them as `WOULD-DENY`.
 
-- Only HTTP and HTTPS work, through the proxy variables that squarebox sets. Git over
-  SSH does not; use HTTPS remotes. Neither does Rex over Tailscale.
-- Programs that ignore proxy variables fail to connect. They do not bypass the filter.
-- Containers can't reach a server on your host unless you list a hostname for it.
-- Docker 28 or newer also blocks host services that listen on all interfaces. With
-  older Docker or Podman, install warns that those stay reachable.
+A host with a private address needs its exact name on the list, not a wildcard.
 
-With Compose, add `-f docker-compose.egress.yml` (needs Docker 28), set
-`SQUAREBOX_EGRESS` and `SQUAREBOX_EGRESS_ALLOWLIST` in `.env`, and restart the `egress`
-service after editing the list. Dev Containers and Codespaces do not support this.
+Only HTTP and HTTPS work. Use HTTPS Git remotes, not SSH. Programs that ignore the proxy
+variables fail to connect.
+
+### Removing it
+
+This deletes the container, its home, and every login in it. Revoke the agent's tokens too.
+
+    docker compose --env-file agent.env down -v
 
 ## Shell configuration
 
-By default, squarebox uses Bash. During first-run setup you can opt in to
-**Zsh**, **Fish**, or **PowerShell** instead.
+Bash is the default. Choose Zsh, Fish, or PowerShell during setup, or later with
+`sqrbx-setup shell`. All of them get the same prompt, aliases, zoxide, and SDK paths.
+Squarebox is tested mainly with Bash, so please report any problems in the others.
 
-Personal Bash customizations belong in `~/.bashrc.local`. `~/.bashrc` is
-image-managed and re-seeded on every start, so edits to it are lost; the
-`.local` file lives in the Managed home, is never refreshed, and is sourced
-last, so its aliases, functions, and exports override Squarebox's defaults.
-It applies to Bash only; Zsh, Fish, and PowerShell users customize their own
-shell's files.
+| Shell | What setup installs |
+|-------|---------------------|
+| Zsh | [zsh](https://www.zsh.org), [Oh My Zsh](https://ohmyz.sh), [autosuggestions](https://github.com/zsh-users/zsh-autosuggestions), and [syntax highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) |
+| Fish | [fish](https://fishshell.com) |
+| PowerShell | PowerShell 7 (`pwsh`) from its [GitHub release](https://github.com/PowerShell/PowerShell/releases) |
 
-**Zsh** installs:
+**Your own Bash settings go in `~/.bashrc.local`.** Squarebox replaces `~/.bashrc` at every
+start, but never touches that file, and loads it last. In the other shells, edit the shell's
+own configuration file.
 
-| Name | Description |
-|------|-------------|
-| [zsh](https://www.zsh.org) | Z shell (via apt) |
-| [Oh My Zsh](https://ohmyz.sh) | Community framework for managing zsh config |
-| [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions) | Fish-like history-based suggestions |
-| [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) | Inline command syntax highlighting |
-
-The generated `~/.zshrc` mirrors the default bashrc — same aliases, starship
-prompt, zoxide, and AI/editor/SDK sourcing — layered on top of Oh My Zsh.
-
-**Fish** installs [fish](https://fishshell.com) (via apt), which ships with
-autosuggestions and syntax highlighting built in. The generated
-`~/.config/fish/config.fish` mirrors the default bashrc in fish-native syntax;
-AI/editor/TUI/SDK selections are translated from their bash files into
-`~/.config/fish/conf.d/squarebox-selections.fish` at setup time.
-
-**PowerShell** installs PowerShell 7 (`pwsh`) from Microsoft's official
-[GitHub release](https://github.com/PowerShell/PowerShell/releases) `.deb`
-(asset SHA-256 verified against the release metadata before install). The
-generated `~/.config/powershell/profile.ps1` mirrors the default bashrc in
-PowerShell-native syntax — starship, zoxide, and mise activate, plus the
-standard aliases as functions (PowerShell `Set-Alias` cannot attach
-arguments); AI/editor/TUI selections are translated from their bash files into
-`~/.config/powershell/squarebox-selections.ps1` at setup time.
-
-> The marker file `~/.squarebox-use-zsh`,
-> `~/.squarebox-use-fish`, or `~/.squarebox-use-pwsh` causes `~/.bashrc` to
-> `exec` the chosen shell on every interactive login, so the next shell start
-> picks up the new shell. Set `SQUAREBOX_NO_ZSH=1`, `SQUAREBOX_NO_FISH=1`, or
-> `SQUAREBOX_NO_PWSH=1` to force bash for a single session, or re-run
-> `sqrbx-setup shell` to switch back permanently. Tooling is primarily tested
-> against bash, so a few edge cases may need polish — please file an issue if
-> you hit one. SDK shims are wired into all four shells via
-> `mise activate {bash,zsh,fish,pwsh}`.
+To use Bash for one session, set `SQUAREBOX_NO_ZSH=1`, `SQUAREBOX_NO_FISH=1`, or
+`SQUAREBOX_NO_PWSH=1`.
 
 ## Editor configuration
 
@@ -347,7 +305,7 @@ commands you trust, and consider the [agent profile](#agent-profile).
 Choose `rex` under multiplexers to run a [Rex](https://www.superlogical.com/rex/)
 server in squarebox for the Rex Mac and iOS apps. Rex is proprietary (free) and is
 installed from Superlogical's signed APT repository (see
-[SECURITY.md](../SECURITY.md#download-trust-by-tool-tier)).
+[where tools come from](maintaining.md#where-tools-come-from)).
 
 The container starts your Rex server whenever it starts. By default the server listens
 only on its owner-only Unix socket inside squarebox, so nothing outside can reach
@@ -429,78 +387,46 @@ Tmux and Zellij use matching defaults:
 
 ## Updates and rebuilds
 
-### Quick update (from inside the container)
+### Update tools (inside the container)
 
-    sqrbx-update
+    sqrbx-update              # show available updates
+    sqrbx-update --apply      # update every installed tool it manages
+    sqrbx-update lazygit      # update one tool, or install it if it's missing
+    sqrbx-update --list       # list tools and their versions
 
-Checks installed registered tools against upstream releases. A dry run never
-installs absent optional tools; `--apply` updates the installed set only. Naming
-an absent tool explicitly is an install request. Failures are aggregated,
-reported with preserved logs, and return nonzero. Managed-home tools can advance
-in place. Image-tier tools advance only through a newer Squarebox Candidate and
-container rebuild unless the current Candidate already authorizes the exact release
-asset; an unvetted upstream release is reported but never advertised as applyable.
-Broken version probes and incomplete Yazi, Helix, or Neovim output sets are
-reported as repairs; a failed post-install verification restores prior managed
-outputs.
+Some tools are part of the image, and usually update only when you rebuild. `sqrbx-update`
+tells you which. If an update fails, the previous version is restored and the log is kept.
 
-    sqrbx-update              # show available updates (dry run)
-    sqrbx-update --apply      # update all installed registered tools
-    sqrbx-update lazygit      # update, or explicitly install, one tool
-    sqrbx-update --list       # list all tools and current versions
+GitHub allows 60 anonymous API requests an hour from one address. If you see HTTP 403 errors
+on a shared network, run `gh auth login` in squarebox, or set `GH_TOKEN`.
 
-Setup and `sqrbx-update` read GitHub release metadata through the GitHub API,
-which allows only 60 unauthenticated requests per hour per IP address. On a
-shared NAT or CI runner, authenticate those requests to avoid HTTP 403 rate
-limits: export `GH_TOKEN` (or `GITHUB_TOKEN`), or run `gh auth login` inside
-squarebox. The token is optional, is sent only to the GitHub API, and a rejected
-token falls back to unauthenticated requests.
-
-### Full rebuild (from the host)
+### Rebuild squarebox (from the host)
 
     sqrbx-rebuild
 
-Resolves the requested published Release, pulls its immutable image digest, and
-replaces squarebox. Installations created with `--build` retain that choice and
-build the matching source instead.
-Your code in ~/squarebox/workspace is safe since it lives on the host. Most
-in-container state (shell history, GitHub auth, SDK toolchains) survives
-because /home/dev is backed by the `squarebox-home` named Docker volume.
-Manually installed apt packages are still lost, since the image is rebuilt.
+This gets the latest Release, or stays on the tag or edge build you chose, and replaces the
+container.
 
-#### What survives a rebuild
+| Kept | Reinstalled | Lost |
+|------|-------------|------|
+| Your workspace | Tools you chose in setup | APT packages you installed by hand |
+| Your home: history, logins, assistant data, SDKs | Squarebox's own dotfiles | |
+| Your install settings, including SSH access and limits | | |
 
-| Survives | Reconciled or lost |
-|----------|--------------------|
-| Workspace code on the host | Selected tmux/Zsh/Fish packages are reconciled into the new container |
-| Managed home: history, auth, assistant data, mise toolchains | Manually installed, unselected APT packages are lost |
-| Selection state in `/workspace/.squarebox` | Image-tier binaries are replaced by the Candidate digest |
-| Host SSH access (the recorded `SQUAREBOX_FORWARD_SSH_AGENT` or `SQUAREBOX_MOUNT_SSH` opt-in) | Image-managed dotfiles are safely refreshed |
-
-Use `sqrbx-uninstall --purge` to wipe recorded state. Do not remove a volume by
-name alone; lifecycle commands verify the Install identity and ownership
-labels before deleting a Managed resource.
-
-> **Tip:** Use `sqrbx-update` from inside the container for Managed-home tools.
-> Use `sqrbx-rebuild` for image-tier binaries, new APT packages, base-tool
-> changes, or any upstream release the current Candidate cannot authorize.
+To delete saved data as well, use `sqrbx-uninstall --purge` instead of removing the volume
+by name.
 
 ## Dev Containers and Codespaces
 
-Open this repo in VS Code with the
+Open this repository in VS Code with the
 [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers),
-or launch it in [GitHub Codespaces](https://github.com/features/codespaces).
-The included `.devcontainer/devcontainer.json` builds the full **squarebox** image
-automatically and mounts the cloned repository at `/workspace`, matching setup
-and Selection state. A per-container named volume, derived from the stable
-Dev Container identity, mounts at `/home/dev` so authentication, history, and
-mise toolchains survive container rebuilds without being shared across
-unrelated workspaces.
+or launch it in [GitHub Codespaces](https://github.com/features/codespaces). It builds the
+full image and mounts the repository at `/workspace`. Each Dev Container has its own home
+volume, which survives rebuilds.
 
-The interactive first-run wizard can't run in devcontainer mode (no TTY at
-create time), so a default toolset — **Claude Code + Node.js** — is installed
-non-interactively by `postCreateCommand`. Override the defaults with these
-container environment variables (set to an empty string to opt out of a tier):
+The setup wizard can't run while the container is being created, so Claude Code and Node.js
+are installed for you. To change that, set these variables, or set one to an empty string to
+skip it:
 
 | Variable | Default | Selects |
 |----------|---------|---------|
@@ -510,55 +436,118 @@ container environment variables (set to an empty string to opt out of a tier):
 | `SQUAREBOX_DC_TUIS` | _(none)_ | TUI tools (`lazygit,gh-dash,yazi,elio`) |
 | `SQUAREBOX_DC_MULTIPLEXERS` | _(none)_ | Multiplexers (`tmux,zellij,herdr,rex`) |
 
-To add or change tools after the fact, run `sqrbx-setup` from the integrated
-terminal.
+To change tools later, run `sqrbx-setup` in the integrated terminal.
 
-You can also attach to a running codespace directly from your local terminal
-using `gh codespace ssh`. The official Dev Containers SSH server Feature is
-version- and digest-locked for this path. It is added only to the derived Dev
-Container image, not the published Squarebox Candidate, and remote-forwarded
-ports remain bound to loopback by default.
+To connect to a running codespace from your own terminal, use `gh codespace ssh`.
 
 ## Uninstall and recovery
 
-sqrbx-uninstall
+| Bash | PowerShell | Effect |
+|------|------------|--------|
+| `sqrbx-uninstall` | `sqrbx-uninstall` | Remove the container, its image tag, and shell integration |
+| `--purge` | `-Purge` | Also delete your squarebox home and the install directory |
+| `--yes` | `-Yes` | Skip the prompts |
+| `--delete-workspace` | `-DeleteWorkspace` | Needed with `--purge --yes` if the default workspace has files in it |
 
-Removes the recorded container, any egress proxy and networks, the owned image reference, and shell integration but **keeps**
-the install directory/Workspace and Managed-home volume
-(shell history, gh auth, mise toolchains) so your code and per-user state are
-safe by default. Pass `--purge` to remove the Managed home and recorded install
-directory. The default Workspace nested inside that directory is removed with
-it; a custom external Workspace is always preserved:
+**`--purge` deletes the default workspace**, because it is inside the install directory. It
+lists the workspace and asks a second time if it isn't empty. A workspace anywhere else is
+always kept.
 
-    sqrbx-uninstall --purge
+An installation from before v1.1 needs `--adopt`, and purging its home volume also needs
+`--force`.
 
-The confirmation summary lists a non-empty nested Workspace, with its item count,
-as something that will be deleted, and a second confirmation is required.
-Pass `-y` (or `-Yes` on PowerShell) to skip prompts for scripting. Unattended
-purge refuses, before removing anything, to delete a non-empty nested
-Workspace unless you also pass `--delete-workspace` (`-DeleteWorkspace` on
-PowerShell):
+If the `sqrbx` commands are missing, for example after a failed install, run the script for
+the shell you installed from:
 
-    sqrbx-uninstall --purge --yes --delete-workspace
+    ~/squarebox/uninstall.sh              # Linux, macOS, Git Bash
+    ~/squarebox/uninstall.ps1             # PowerShell
 
-An empty Workspace or an external Workspace needs no extra flag.
-Idempotent for a valid Install identity. Legacy resources require `--adopt`;
-purging an adopted, unlabeled volume additionally requires `--force`.
+Then start a new shell.
 
-**Windows (PowerShell 7.2+):**
+### Repairing file ownership on Linux
 
-    sqrbx-uninstall                # keep ~/squarebox
-    sqrbx-uninstall -Purge         # also remove ~/squarebox
-    sqrbx-uninstall -Yes           # skip confirmations
-    sqrbx-uninstall -Purge -Yes -DeleteWorkspace  # also delete a non-empty nested Workspace
+If your account's IDs changed since you installed, run the installer as your current user:
 
-**Broken-state recovery** (e.g. shell functions are missing, or after partial
-install): run the script matching the adapter that created the Install identity
-directly from the install directory. PowerShell and Git Bash lifecycle state is
-not cross-consumed:
+```bash
+PUID="$(id -u)" PGID="$(id -g)" "$SQUAREBOX_DIR/install.sh"
+```
 
-    ~/squarebox/uninstall.sh              # Linux / macOS / Git Bash
-    ~/squarebox/uninstall.ps1             # Windows PowerShell
+Older releases could also change the owner of the files they mounted. To undo that, stop the
+container and run this script. It works on installs last rebuilt before v1.3.0 and changes
+only the paths squarebox mounts; don't point it at your home or install directory.
 
-Start a new shell afterwards (or `exec bash` / `exec zsh`) so the `sqrbx` and
-`squarebox` functions are dropped from the current session.
+```bash
+set -euo pipefail
+case "${SQUAREBOX_DIR:-}" in /*) ;; *) exit 64 ;; esac
+[ "$SQUAREBOX_DIR" != / ] && [ ! -L "$SQUAREBOX_DIR" ] || exit 64
+state="$SQUAREBOX_DIR/.squarebox/install-state"
+sudo test -f "$state" && sudo test ! -L "$state" || exit 1
+state_value() {
+  sudo awk -F= -v wanted="$1" '
+    $1 == wanted { count++; value = substr($0, index($0, "=") + 1) }
+    END { if (count != 1) exit 1; print value }
+  ' "$state"
+}
+format=$(state_value FORMAT)
+recorded_install=$(state_value INSTALL_DIR)
+workspace=$(state_value WORKSPACE_DIR)
+[ "$format" = 1 ] && [ "$recorded_install" = "$SQUAREBOX_DIR" ] || exit 64
+case "$workspace" in /*) ;; *) exit 64 ;; esac
+[ "$workspace" != / ] && sudo test -d "$workspace" \
+  && sudo test ! -L "$workspace" || exit 64
+
+git_identity="$SQUAREBOX_DIR/.squarebox/identity/git"
+lazygit_config="$SQUAREBOX_DIR/.config/lazygit"
+starship_config="$SQUAREBOX_DIR/.config/starship.toml"
+sudo test -d "$git_identity" && sudo test ! -L "$git_identity" || exit 1
+sudo test -d "$lazygit_config" && sudo test ! -L "$lazygit_config" || exit 1
+sudo test -f "$starship_config" && sudo test ! -L "$starship_config" || exit 1
+
+owner="$(id -u):$(id -g)"
+sudo chown -R --preserve-root -- "$owner" "$git_identity" "$lazygit_config"
+sudo chown --no-dereference -- "$owner" "$starship_config" "$workspace"
+PUID="$(id -u)" PGID="$(id -g)" "$SQUAREBOX_DIR/install.sh"
+```
+
+## Verify a Release
+
+Every Release since v1.1 has signed checksums, a `release.json` that names the exact source
+commit and image digest, and a report of the tests that image passed. The image also has an
+SBOM and build provenance.
+
+You need `jq`, [Cosign](https://github.com/sigstore/cosign), and a GitHub CLI that has
+`gh release verify`. Download the Release's assets into one directory, then check them:
+
+```bash
+(
+  set -euo pipefail
+  if command -v sha256sum >/dev/null; then
+    sha256sum --check SHA256SUMS
+  else
+    shasum -a 256 --check SHA256SUMS
+  fi
+  version=$(jq -er .version release.json)
+  gh release verify "$version" --repo SquareWaveSystems/squarebox
+  workflow_identity="https://github.com/SquareWaveSystems/squarebox/.github/workflows/e2e.yml@refs/tags/$version"
+  cosign verify-blob \
+    --bundle SHA256SUMS.sigstore.json \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity "$workflow_identity" \
+    SHA256SUMS
+)
+```
+
+Then check the image that `release.json` names:
+
+```bash
+(
+  set -euo pipefail
+  image_ref=$(jq -er .image_ref release.json)
+  version=$(jq -er .version release.json)
+  workflow_identity="https://github.com/SquareWaveSystems/squarebox/.github/workflows/e2e.yml@refs/tags/$version"
+  cosign verify \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity "$workflow_identity" \
+    "$image_ref"
+)
+```

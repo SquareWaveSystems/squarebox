@@ -57,7 +57,7 @@ test "$(jq '[.mounts[]? | select(
 
 # The Dev Container must keep the installers' capability reduction and PID
 # bound. Its only documented extra is SYS_CHROOT, which the SSH server Feature
-# needs for OpenSSH privilege separation (see SECURITY.md).
+# needs for OpenSSH privilege separation (see docs/maintaining.md).
 DEVCONTAINER_SSHD_EXTRA_CAPS=SYS_CHROOT
 installer_caps=$(grep -oE -- '--cap-add=[A-Z_]+' install.sh | sed 's/^--cap-add=//' | sort -u)
 test -n "$installer_caps" || fail "install.sh capability set could not be read"
@@ -82,8 +82,8 @@ devcontainer_caps=$(jq -r '.runArgs[]? | select(startswith("--cap-add=")) | ltri
 expected_devcontainer_caps=$(printf '%s\n' $installer_caps $DEVCONTAINER_SSHD_EXTRA_CAPS | sort -u)
 test "$devcontainer_caps" = "$expected_devcontainer_caps" \
 	|| fail "Dev Container capability set must equal the installers' set plus SYS_CHROOT"
-grep -Fq 'SYS_CHROOT' SECURITY.md \
-	|| fail "SECURITY.md does not justify the Dev Container SYS_CHROOT capability"
+grep -Fq 'SYS_CHROOT' docs/maintaining.md \
+	|| fail "docs/maintaining.md does not justify the Dev Container SYS_CHROOT capability"
 
 if grep -E '(USER_HOME|\$HOME|USERPROFILE).*[.]config/git' \
 	install.sh install.ps1 docker-compose.yml >/dev/null; then
@@ -100,7 +100,7 @@ grep -Fq 'release.json' .github/workflows/e2e.yml \
 	|| fail "release identity is missing from publication"
 grep -Fq 'env SQUAREBOX_AI=' docs/usage.md \
 	|| fail "noninteractive installer example does not pass variables to Bash"
-if grep -Eq '~370 MB|docker build.+reproducible' README.md docs/usage.md SECURITY.md; then
+if grep -Eq '~370 MB|docker build.+reproducible' README.md docs/usage.md docs/maintaining.md SECURITY.md; then
 	fail "stale image-size/reproducibility claim remains"
 fi
 
