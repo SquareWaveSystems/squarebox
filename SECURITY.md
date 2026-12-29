@@ -20,7 +20,7 @@ that the problem still happens there first.
 | Logins saved in squarebox, such as `gh` and assistants | Readable by every process | Narrower tokens, or an [agent profile](docs/usage.md#agent-profile) |
 | Your SSH keys and SSH agent | None | [SSH access](#ssh-access) |
 | Your host's Git settings | Your name and email only | |
-| Network | All outbound; no published ports | An [agent profile](docs/usage.md#agent-profile) |
+| Network | All outbound, including your local network; no published ports | Nothing built in; see [unattended agents](#running-unattended-ai-agents) |
 | Memory and CPU | Limited, except in Dev Containers | [`SQUAREBOX_MEMORY_LIMIT`, `SQUAREBOX_CPU_LIMIT`](docs/usage.md#advanced-installation) |
 
 Also know that:
@@ -48,14 +48,19 @@ the variable to `0` (or pass `-MountSsh:$false`) to turn it off.
 
 ## Running unattended AI agents
 
-Pi never asks for approval, and the `*-yolo` aliases turn approval off for other assistants.
+Pi never asks for approval, and other assistants have a mode or flag that stops them asking.
 A web page, issue, or dependency can then mislead the agent into using anything it can
 reach.
 
 | Your concern | Use |
 |---|---|
-| Untrusted code, or keys the agent must never see | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/), which adds a separate kernel and can keep keys on the host |
-| A misled agent leaking code or misusing your logins | Squarebox's [agent profile](docs/usage.md#agent-profile) |
+| Untrusted code, leaked code, or keys the agent must never see | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/), which adds a separate kernel, limits the network, and can keep keys on the host |
+| A misled agent misusing your logins | Squarebox's [agent profile](docs/usage.md#agent-profile) |
+
+[GitHub Codespaces](docs/usage.md#dev-containers-and-codespaces) also keeps an agent off your
+computer and local network. Claude Code's auto mode checks each action before running it,
+which helps anywhere, but Anthropic says it is
+[not an isolation boundary](https://code.claude.com/docs/en/sandbox-environments).
 
 The [comparison](docs/comparison.md) covers other sandboxes. An
 [experimental kit](contrib/sbx/) aims to run squarebox inside Docker Sandboxes, but it has
@@ -63,17 +68,13 @@ not been tested there yet.
 
 ### What the agent profile does
 
-It runs a second container with an empty home, so your everyday logins aren't there, and a
-proxy that lets it reach only listed hosts. The proxy runs in its own container, so the
-agent can't change the list or go around it. Loopback and cloud metadata addresses are
-always refused, and private addresses are refused unless you list the exact host.
+It runs a second container with its own empty home, so your everyday logins aren't there.
+That is all it protects. The agent can still:
 
-It does not stop an agent from:
-
-- sending data to a listed host, such as GitHub or a package registry;
-- reaching an unlisted site through a listed host that shares its CDN;
-- reading the tokens you give it;
-- changing files in its Workspace.
+- reach the whole internet and your local network, including a cloud server's metadata
+  service;
+- read the tokens you give it;
+- change files in its Workspace.
 
 So give it only what the task needs:
 
@@ -81,7 +82,8 @@ So give it only what the task needs:
   for the repositories it works on, with a short expiry. Contents and pull request access
   is usually enough. Protect the default branch so the token can't push to it.
 - **Assistants:** an API key made for this container, with a spending limit.
-- **Packages and cloud:** nothing, or read-only access.
+- **Packages and cloud:** nothing, or read-only access. Don't run it on a cloud server that
+  has permissions of its own.
 
 ### The Workspace can change what the host runs
 

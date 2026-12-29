@@ -177,10 +177,10 @@ Before you let one work unsupervised, choose by what worries you:
 
 | Your concern | Use |
 |--------------|-----|
-| Untrusted code, or keys the agent must never see | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/): a separate kernel, with keys that can stay on your host |
-| A misled agent leaking code or misusing your logins | The [agent profile](docs/usage.md#agent-profile): a second squarebox with none of your logins and a list of allowed hosts |
+| Untrusted code, leaked code, or keys the agent must never see | [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/): a separate kernel, a limited network, and keys that can stay on your host |
+| A misled agent misusing your logins | The [agent profile](docs/usage.md#agent-profile): a second squarebox with none of your logins |
 
-The agent profile limits damage, but it isn't a sandbox.
+The agent profile isn't a sandbox: the agent can still reach the internet.
 [Running unattended AI agents](SECURITY.md#running-unattended-ai-agents) explains the
 difference, and the [comparison](docs/comparison.md) covers other tools.
 

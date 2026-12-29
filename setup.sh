@@ -457,7 +457,7 @@ _refresh_fish_selections() {
 # Translate managed bash aliases into PowerShell function syntax and keep the
 # PowerShell selection snippet current. `Set-Alias` cannot attach arguments, so
 # each alias becomes a function passing @args through — this handles bare
-# commands (c/lg) and flag-carrying wrappers (claude-yolo) uniformly.
+# commands (c/lg) and flag-carrying wrappers uniformly.
 _squarebox_bash_line_to_pwsh() {
 	local line="$1" rest name val
 	case "$line" in
@@ -846,14 +846,6 @@ printf '%s\n' "$ai_choice" > "$AI_CONFIG"
 	for ai_tool in claude copilot gemini codex opencode pi omp; do
 		if [[ ",$observed_ai," == *",$ai_tool,"* ]]; then
 			[ -z "$c_target" ] && c_target="$ai_tool"
-			case "$ai_tool" in
-				claude)   echo "alias claude-yolo='claude --dangerously-skip-permissions'" ;;
-				copilot)  echo "alias copilot-yolo='copilot --allow-all'" ;;
-				codex)    echo "alias codex-yolo='codex --dangerously-bypass-approvals-and-sandbox'" ;;
-				gemini)   echo "alias gemini-yolo='gemini --approval-mode=yolo'" ;;
-				opencode) echo "alias opencode-yolo='opencode --dangerously-skip-permissions'" ;;
-				omp)     echo "alias omp-yolo='omp --approval-mode yolo'" ;;
-			esac
 		fi
 	done
 	if [ -n "$c_target" ]; then

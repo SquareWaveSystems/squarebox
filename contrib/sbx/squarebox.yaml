@@ -9,8 +9,8 @@ capabilities:
   - type: com.docker.sandbox/network-policy@1
     config:
       runtime:
-        # Keep in step with egress/default-allowlist; tests/test-egress-policy.sh
-        # compares them.
+        # Every host that setup, updates, and the supported assistants contact.
+        # tests/test-sbx-kit.sh checks the ones setup and updates name.
         allow:
           - "github.com"
           - "api.github.com"

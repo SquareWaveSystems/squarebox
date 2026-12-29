@@ -165,13 +165,12 @@ Anyone who can run `docker exec` against rootful Docker is effectively root on t
 
 ## Agent profile
 
-A second squarebox for AI agents that run unattended. It has its own empty home, so your
-everyday logins aren't in it, and it can only reach listed hosts. It limits what a misled
-agent can do, but it isn't a sandbox: see
-[Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents) for what it
-does and doesn't stop.
+A second squarebox for AI agents that run unattended, with its own empty home. Your everyday
+logins aren't in it, and that is all it protects: the agent can still reach the internet and
+your local network. If you need more than that, see
+[Running unattended AI agents](../SECURITY.md#running-unattended-ai-agents).
 
-It needs Docker 28 or newer with Compose, and runs beside your normal squarebox:
+It needs Docker Compose, and runs beside your normal squarebox:
 
     cd ~/squarebox                    # or any clone of this repository
     cp agent.env.example agent.env    # then set SQUAREBOX_WORKSPACE to one project
@@ -181,33 +180,6 @@ It needs Docker 28 or newer with Compose, and runs beside your normal squarebox:
 Choose a workspace outside `~/squarebox`, because `sqrbx-uninstall --purge` deletes that
 directory. Inside the container, run `sqrbx-setup`, then sign in with
 [tokens made for this agent](../SECURITY.md#what-the-agent-profile-does).
-
-### Allowing more hosts
-
-[`egress/default-allowlist`](../egress/default-allowlist) already covers squarebox's setup
-and updates, common package registries, and the supported assistants. To see what was
-refused:
-
-    docker compose --env-file agent.env logs --no-log-prefix egress | grep DENY
-
-To add hosts, run `cp egress/allowlist.example agent-allowlist`, set
-`SQUAREBOX_EGRESS_ALLOWLIST=./agent-allowlist` in `agent.env`, and list one per line:
-
-    registry.example.com          # ports 80 and 443
-    *.internal.example.com        # subdomains, not internal.example.com itself
-    git.example.com:8443          # one specific port
-
-Run `docker compose --env-file agent.env up -d` once to use the new file, and
-`docker compose --env-file agent.env restart egress` after each later edit. A mistake in the
-file stops the proxy and leaves the container offline.
-
-If you don't know which hosts you need, set `SQUAREBOX_EGRESS=audit` for a while. It allows
-unlisted hosts and logs them as `WOULD-DENY`.
-
-A host with a private address needs its exact name on the list, not a wildcard.
-
-Only HTTP and HTTPS work. Use HTTPS Git remotes, not SSH. Programs that ignore the proxy
-variables fail to connect.
 
 ### Removing it
 
@@ -288,17 +260,6 @@ current selections and `sqrbx-setup --help` the usage.
 | `gcam` | `git commit -a -m` | Stage all and commit |
 | `gcad` | `git commit -a --amend` | Stage all and amend |
 | `lg` | `lazygit` | Launch lazygit (if installed) |
-| `claude-yolo` | `claude --dangerously-skip-permissions` | Claude without prompts |
-| `copilot-yolo` | `copilot --allow-all` | Copilot CLI without permission prompts |
-| `codex-yolo` | `codex --dangerously-bypass-approvals-and-sandbox` | Codex without prompts or sandboxing |
-| `gemini-yolo` | `gemini --approval-mode=yolo` | Gemini CLI without prompts |
-| `opencode-yolo` | `opencode --dangerously-skip-permissions` | OpenCode without prompts |
-| `omp-yolo` | `omp --approval-mode yolo` | Oh My Pi without prompts |
-
-The `*-yolo` aliases are generated only for selected AI tools that are
-installed. They disable that tool's normal approval prompts; `codex-yolo` also
-disables Codex's sandbox. Use them only in a workspace whose contents and
-commands you trust, and consider the [agent profile](#agent-profile).
 
 ## Rex server
 

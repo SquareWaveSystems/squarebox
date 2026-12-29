@@ -5,9 +5,7 @@
 ### Added
 
 - Agent profile: `agent.env.example` runs a second Compose container for unattended agents,
-  with its own empty Managed home. `docker-compose.egress.yml` limits it to listed hosts
-  through a proxy it can't configure, and `audit` mode logs what would be refused. Needs
-  Docker 28 (ADR 0013).
+  with its own empty Managed home, so your everyday logins aren't in it (ADR 0013).
 - Experimental Docker Sandboxes (`sbx`) kit in `contrib/sbx`. It builds, but has not
   been started under `sbx`.
 - `rex` multiplexer choice: a Rex server for the Rex Mac/iOS apps. It is
@@ -51,6 +49,12 @@
   unattended AI agents, with Docker Sandboxes as the recommended sandbox. Artifact trust and
   container internals moved to `docs/maintaining.md`, and Release verification and ownership
   repair to `docs/usage.md`.
+
+### Removed
+
+- The `*-yolo` aliases. Claude Code now starts in auto mode, which checks actions instead of
+  skipping every check, and you can still pass each assistant's own flag. Existing aliases
+  go away the next time you run `sqrbx-setup ai`.
 
 ### Fixed
 

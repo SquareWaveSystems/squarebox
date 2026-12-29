@@ -31,5 +31,4 @@ Thumbs.db
 
 # Local copy of agent.env.example
 agent.env
-agent-allowlist
 workspace-agent/

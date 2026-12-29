@@ -162,14 +162,11 @@ operational controls, not a security barrier. `SECURITY.md` is the short user-fa
 page; artifact trust, signing keys, and container internals are in
 `docs/maintaining.md`. Explain each setting in one place and link to it.
 
-Agent containment stays out of the installers. The recommended sandbox is Docker
-Sandboxes; the Compose agent profile (`agent.env.example`, ADR 0013) only limits damage.
-It puts a second container on an internal network behind a proxy sidecar that runs the
-same image. Never give that container a second network or access to the operator list.
-`egress/default-allowlist` must name every host that setup, updates, and supported
-assistants contact, and `contrib/sbx/squarebox.yaml` repeats it;
-`tests/test-egress-policy.sh` checks both. `scripts/egress-test.sh IMAGE` proves
-enforcement on a real Docker engine.
+Agent containment stays out of squarebox. The recommended sandbox is Docker Sandboxes. The
+Compose agent profile (`agent.env.example`, ADR 0013) only gives unattended agents a second
+container with an empty Managed home; don't describe it as limiting anything else.
+`contrib/sbx/squarebox.yaml` must allow every host that setup, updates, and supported
+assistants contact; `tests/test-sbx-kit.sh` checks the hosts named in scripts.
 
 ## Windows and Podman
 

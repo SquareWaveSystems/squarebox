@@ -299,12 +299,10 @@ if HOME="$HOME_DIR" SQUAREBOX_STATE_DIR="$STATE" \
 	SQUAREBOX_TOOL_LIB="$FIXTURE_LIB" SQUAREBOX_TOOLS_YAML=/dev/null \
 	PATH="$BIN:$PATH" bash "$ROOT/setup.sh" --rerun ai >"$TMP/reconcile-ai.out" 2>"$TMP/reconcile-ai.err"; then
 	assert_true "[ \"\$(cat '$STATE/ai-tool')\" = copilot,gemini,codex,pi,omp ] && grep -q 'removing unsupported AI assistant' '$TMP/reconcile-ai.err'" "reconcile removes unsupported assistants from a saved Selection"
-	assert_true "grep -Fqx \"alias copilot-yolo='copilot --allow-all'\" '$HOME_DIR/.squarebox-ai-aliases' && grep -Fqx \"alias gemini-yolo='gemini --approval-mode=yolo'\" '$HOME_DIR/.squarebox-ai-aliases' && grep -Fqx \"alias codex-yolo='codex --dangerously-bypass-approvals-and-sandbox'\" '$HOME_DIR/.squarebox-ai-aliases' && grep -Fqx \"alias omp-yolo='omp --approval-mode yolo'\" '$HOME_DIR/.squarebox-ai-aliases'" "reconcile generates the supported AI YOLO aliases"
-	assert_true "! grep -Fq 'pi-yolo' '$HOME_DIR/.squarebox-ai-aliases'" "reconcile does not invent an unsupported Pi YOLO alias"
+	assert_true "grep -qx \"alias c='copilot'\" '$HOME_DIR/.squarebox-ai-aliases' && ! grep -q yolo '$HOME_DIR/.squarebox-ai-aliases'" "reconcile generates the assistant alias and none that skip approval"
 else
 	not_ok "reconcile removes unsupported assistants from a saved Selection"
-	not_ok "reconcile generates the supported AI YOLO aliases"
-	not_ok "reconcile does not invent an unsupported Pi YOLO alias"
+	not_ok "reconcile generates the assistant alias and none that skip approval"
 fi
 
 printf 'set -g mouse off\n' > "$HOME_DIR/.config/tmux/tmux.conf"
