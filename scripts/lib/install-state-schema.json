@@ -1,5 +1,5 @@
 {
-  "format": 4,
+  "format": 3,
   "fields": [
     "FORMAT",
     "INSTALL_ID",
@@ -29,8 +29,7 @@
     "MOUNT_SSH",
     "FORWARD_SSH_AGENT",
     "MEMORY_LIMIT",
-    "CPU_LIMIT",
-    "EGRESS"
+    "CPU_LIMIT"
   ],
   "readable_formats": {
     "1": {
@@ -38,24 +37,17 @@
         "MOUNT_SSH": "0",
         "FORWARD_SSH_AGENT": "0",
         "MEMORY_LIMIT": "auto",
-        "CPU_LIMIT": "auto",
-        "EGRESS": "open"
+        "CPU_LIMIT": "auto"
       }
     },
     "2": {
       "absent_fields": {
         "FORWARD_SSH_AGENT": "0",
         "MEMORY_LIMIT": "auto",
-        "CPU_LIMIT": "auto",
-        "EGRESS": "open"
+        "CPU_LIMIT": "auto"
       }
     },
     "3": {
-      "absent_fields": {
-        "EGRESS": "open"
-      }
-    },
-    "4": {
       "absent_fields": {}
     }
   },
@@ -70,7 +62,7 @@
     },
     {
       "id": "known-formats-only",
-      "contract": "Writers emit FORMAT=4. Readers accept FORMAT=4, FORMAT=3, FORMAT=2, and FORMAT=1, reading each absent field at its listed default; future formats fail closed."
+      "contract": "Writers emit FORMAT=3. Readers accept FORMAT=3, FORMAT=2, and FORMAT=1, reading each absent field at its listed default; future formats fail closed."
     },
     {
       "id": "normalized-absolute-paths",
@@ -87,10 +79,6 @@
     {
       "id": "resource-limits",
       "contract": "MEMORY_LIMIT is auto, 0, or a whole number of m/g units; CPU_LIMIT is auto, 0, or a CPU count with up to two decimals. auto is resolved from the runtime on each rebuild; 0 removes the limit."
-    },
-    {
-      "id": "egress-mode",
-      "contract": "EGRESS is open, audit, or allowlist. Proxy and network names derive from CONTAINER_NAME and are verified by ownership label."
     },
     {
       "id": "source-image-coherence",

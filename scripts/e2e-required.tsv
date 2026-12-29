@@ -8,7 +8,6 @@ image.arm64-smoke	The exact Candidate starts and exposes pinned tools on arm64
 compose.lifecycle	Compose force-recreates the exact Candidate while Managed home and Workspace state persist
 podman.rootless	Rootless Podman maps the host user to dev, provisions container-tier tools, and preserves Workspace and Managed-home state
 egress.docker	Docker and the Compose agent profile refuse unlisted hosts and every route around the proxy
-egress.podman	Rootless Podman refuses unlisted hosts and every route around the proxy
 powershell.lifecycle	PowerShell lifecycle adapters parse and pass executable safety fixtures natively on Windows
 lifecycle.install-state	Lifecycle state, release identity, ownership, and static contracts pass isolated fixtures
 lifecycle.nondefault-id	A non-default Docker identity starts twice with its lifecycle-managed Bash profile mounted read-only under a writable Managed home

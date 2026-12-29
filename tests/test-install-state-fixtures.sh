@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as temporary:
     home.mkdir()
     state_dir.mkdir(parents=True)
     base = {
-        "FORMAT": "4",
+        "FORMAT": "3",
         "INSTALL_ID": "test-install-123",
         "RUNTIME": "docker",
         "INSTALL_DIR": str(install_dir),
@@ -51,7 +51,6 @@ with tempfile.TemporaryDirectory() as temporary:
         "FORWARD_SSH_AGENT": "0",
         "MEMORY_LIMIT": "auto",
         "CPU_LIMIT": "auto",
-        "EGRESS": "open",
     }
     env = os.environ.copy()
     env.update({

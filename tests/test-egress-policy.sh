@@ -25,14 +25,12 @@ echo "ok - the sbx kit allows the same hosts"
 grep -Eq '^FROM golang:[^ ]+@sha256:[0-9a-f]{64} AS egress-source$' Dockerfile || fail "the proxy build stage is not digest-pinned"
 echo "ok - the example list is empty and the proxy build stage is pinned"
 
-# Each surface must keep the proxy as the only route out and out of reach.
-for file in install.sh install.ps1 docker-compose.egress.yml; do
-	for contract in gateway_mode_ipv4 squarebox-egress:3128 NODE_USE_ENV_PROXY 65534:65534 /etc/squarebox-egress-allowlist; do
-		grep -qF -- "$contract" "$file" || fail "$file does not declare $contract"
-	done
+# Compose must keep the proxy as the only route out and out of reach.
+for contract in gateway_mode_ipv4 squarebox-egress:3128 NODE_USE_ENV_PROXY 65534:65534 /etc/squarebox-egress-allowlist; do
+	grep -qF -- "$contract" docker-compose.egress.yml || fail "docker-compose.egress.yml does not declare $contract"
 done
 grep -qx '    internal: true' docker-compose.egress.yml || fail "the Compose inner network is not internal"
-echo "ok - every surface declares the same proxy contract"
+echo "ok - Compose declares the proxy contract"
 
 if command -v go >/dev/null 2>&1; then
 	(cd egress && GOTOOLCHAIN=local go test ./... >/dev/null) || fail "egress proxy tests failed"

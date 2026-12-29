@@ -489,7 +489,7 @@ jobs:
           CANDIDATE: ${{ needs.candidate.outputs.image }}@${{ needs.candidate.outputs.digest }}
         run: |
           set -euo pipefail
-          scripts/egress-test.sh "$CANDIDATE" docker
+          scripts/egress-test.sh "$CANDIDATE"
           sed -e "s|^SQUAREBOX_IMAGE_REF=.*|SQUAREBOX_IMAGE_REF=$CANDIDATE|" agent.env.example > agent.env
           agent() { docker compose --env-file agent.env "$@"; }
           trap 'agent down -v >/dev/null 2>&1 || true' EXIT
@@ -524,7 +524,7 @@ jobs:
       - name: Install Podman
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs netavark aardvark-dns
+          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs
       - name: Rootless keep-id dev mapping, provisioning, and persistence
         env:
           IMAGE: ${{ needs.candidate.outputs.image }}
@@ -571,9 +571,6 @@ jobs:
             'grep -qx home-ok ~/.squarebox-podman-e2e && command -v tmux >/dev/null'
           scripts/e2e-evidence.sh pass podman.rootless \
             "Rootless Podman maps the host user to dev, provisions container-tier tools, and preserves Workspace and Managed-home state"
-          scripts/egress-test.sh "$IMAGE@$DIGEST" podman
-          scripts/e2e-evidence.sh pass egress.podman \
-            "Rootless Podman refuses unlisted hosts and every route around the proxy"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

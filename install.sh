@@ -31,7 +31,7 @@ Usage: install.sh [--edge] [--build] [--adopt] [--verbose]
 Configuration: SQUAREBOX_DIR, SQUAREBOX_WORKSPACE, SQUAREBOX_RUNTIME,
 SQUAREBOX_IMAGE, SQUAREBOX_TAG, SQUAREBOX_HOME_VOLUME, SQUAREBOX_MOUNT_SSH,
 SQUAREBOX_FORWARD_SSH_AGENT, SQUAREBOX_MEMORY_LIMIT, SQUAREBOX_CPU_LIMIT,
-SQUAREBOX_EGRESS, PUID, and PGID. Omitted values on rebuild are read from the recorded Install
+PUID, and PGID. Omitted values on rebuild are read from the recorded Install
 identity.
 
 SQUAREBOX_FORWARD_SSH_AGENT=1 opts in to forwarding the host SSH agent socket
@@ -44,11 +44,6 @@ read-only when no SSH agent socket is forwarded; 0 turns it back off.
 SQUAREBOX_MEMORY_LIMIT (for example 8g or 4096m) and SQUAREBOX_CPU_LIMIT (for
 example 4 or 2.5) bound squarebox. The default, auto, leaves the host a share of
 memory and one CPU; 0 removes the limit.
-
-SQUAREBOX_EGRESS=allowlist limits outbound traffic to listed hosts, enforced by
-a proxy outside squarebox; audit allows and logs what allowlist would refuse;
-open (the default) does not filter. Add hosts in
-<SQUAREBOX_DIR>/.squarebox/egress-allowlist, then run: sqrbx-egress reload
 EOF
 }
 
@@ -103,9 +98,9 @@ STATE_IMAGE_REF=""; STATE_IMAGE_ID=""; STATE_IMAGE_DIGEST=""; STATE_SOURCE_REF="
 STATE_SOURCE_COMMIT=""; STATE_RELEASE_TAG=""; STATE_REQUESTED_TAG=""
 STATE_PUID=""; STATE_PGID=""; STATE_BUILD=""; STATE_EDGE=""
 STATE_SHELL_INIT=""; STATE_SHELL_RC=""; STATE_ORIGIN=""; STATE_HOME_VOLUME_ADOPTED=0; STATE_MOUNT_SSH=0
-STATE_FORWARD_SSH_AGENT=0; STATE_MEMORY_LIMIT=auto; STATE_CPU_LIMIT=auto; STATE_EGRESS=open
+STATE_FORWARD_SSH_AGENT=0; STATE_MEMORY_LIMIT=auto; STATE_CPU_LIMIT=auto
 
-STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT EGRESS"
+STATE_KEYS="FORMAT INSTALL_ID RUNTIME INSTALL_DIR WORKSPACE_DIR GIT_CONFIG_DIR HOME_VOLUME CONTAINER_NAME IMAGE_ALIAS IMAGE_REPOSITORY IMAGE_REF IMAGE_ID IMAGE_DIGEST SOURCE_REF SOURCE_COMMIT RELEASE_TAG REQUESTED_TAG PUID PGID BUILD EDGE SHELL_INIT SHELL_RC ORIGIN HOME_VOLUME_ADOPTED MOUNT_SSH FORWARD_SSH_AGENT MEMORY_LIMIT CPU_LIMIT"
 STATE_SCHEMA_VALID=1
 
 invalid_state() {
@@ -167,80 +162,30 @@ path_within() {
 	parent="${parent%/}"
 	[ "$child" = "$parent" ] || [ "${child#"$parent"/}" != "$child" ]
 }
-# Prints the value of a Windows environment variable, matching its name
-# without regard to case (MSYS uppercases some names but not others).
-windows_env() {
-	# awk reads all input so env never writes to a closed pipe under pipefail.
-	env | awk -F= -v name="$1" '!found && toupper($1) == toupper(name) { print substr($0, length($1) + 2); found = 1 }'
-}
-# Prints, one per line, resolved Windows directories whose contents the host
-# executes: the PowerShell profile directories, AppData, and system directories.
-windows_executed_dirs() {
-	local name value base
-	for base in "$USER_HOME" "$(windows_env OneDrive)" "$(windows_env OneDriveCommercial)" "$(windows_env OneDriveConsumer)"; do
-		[ -n "$base" ] || continue
-		base="$(cygpath -m "$base" 2>/dev/null || printf '%s' "${base//\\//}")"
-		canonical_host_path "$base/Documents/PowerShell"; echo
-		canonical_host_path "$base/Documents/WindowsPowerShell"; echo
-	done
-	canonical_host_path "$USER_HOME/AppData"; echo
-	for name in APPDATA LOCALAPPDATA SYSTEMROOT PROGRAMFILES 'ProgramFiles(x86)' ProgramW6432 PROGRAMDATA; do
-		value="$(windows_env "$name")"
-		[ -n "$value" ] || continue
-		value="$(cygpath -m "$value" 2>/dev/null || printf '%s' "${value//\\//}")"
-		canonical_host_path "$value"; echo
-	done
-}
-# Prints why a Workspace would let container processes change host-executed files,
-# or nothing when it is safe. The Workspace is read-write to every container process.
+# Prints why a Workspace is refused, or nothing when it is accepted. Every
+# container process can write the Workspace, so it must not hold the home,
+# install, or hidden configuration files that the host itself runs or reads.
 unsafe_workspace_reason() {
-	local workspace install home user_home rel first system in_home executed
+	local workspace install home rel first
 	workspace="$(canonical_host_path "$1")"
 	install="$(canonical_host_path "$INSTALL_DIR")"
-	home="$(canonical_host_path "$HOME")"; user_home="$(canonical_host_path "$USER_HOME")"
 	if is_root_state_path "$workspace"; then echo 'it is a filesystem root'; return; fi
 	if path_within "$install" "$workspace"; then echo "it contains the install directory $INSTALL_DIR"; return; fi
-	if path_within "$home" "$workspace" || path_within "$user_home" "$workspace"; then echo 'it contains your home directory'; return; fi
+	for home in "$HOME" "$USER_HOME"; do
+		if path_within "$(canonical_host_path "$home")" "$workspace"; then echo 'it contains your home directory'; return; fi
+	done
 	if path_within "$workspace" "$install"; then
 		# The install directory's own workspace subdirectory is safe wherever the
-		# install lives, including under a hidden or system directory.
+		# install lives, including under a hidden directory.
 		path_within "$workspace" "$install/workspace" && return
 		echo "only the workspace subdirectory of $INSTALL_DIR may be used"; return
 	fi
-	if [ "$WINDOWS_BASH" = 1 ]; then
-		# Collect the list first (returning mid-read would break the producer's
-		# pipe), and fail closed if it cannot be built.
-		local executed_list executed_dirs=()
-		if ! executed_list="$(windows_executed_dirs)"; then
-			echo 'the Windows directories whose contents the host runs could not be listed'; return
-		fi
-		mapfile -t executed_dirs <<<"$executed_list"
-		for executed in "${executed_dirs[@]}"; do
-			[ -n "$executed" ] || continue
-			if path_within "$workspace" "$executed" || path_within "$executed" "$workspace"; then
-				echo "it overlaps $executed, whose contents Windows or PowerShell runs"; return
-			fi
-		done
-	fi
-	in_home=0
-	for home in "$home" "$user_home"; do
+	for home in "$HOME" "$USER_HOME"; do
+		home="$(canonical_host_path "$home")"
 		path_within "$workspace" "$home" || continue
-		# A root home (HOME=/) must not exempt the whole filesystem.
-		is_root_state_path "$home" || in_home=1
 		rel="${workspace:${#home}}"; rel="${rel#/}"; first="${rel%%/*}"
 		case "$first" in .*) echo "it is inside the hidden configuration directory ~/$first"; return ;; esac
-		first_cmp="$(printf '%s' "$first" | tr '[:upper:]' '[:lower:]')"
-		case "$first_cmp" in
-			bin|library) echo "it is inside ~/$first, whose contents the host runs"; return ;;
-		esac
 	done
-	# A home directory can itself live under a listed system directory (for
-	# example /var/lib/jenkins); its non-hidden subdirectories are the user's.
-	if [ "$WINDOWS_BASH" != 1 ] && [ "$in_home" = 0 ]; then
-		for system in /Applications /Library /System /bin /boot /dev /etc /lib /lib32 /lib64 /opt /private/etc /proc /run /sbin /sys /usr /var/lib /var/run /var/spool; do
-			if path_within "$workspace" "$system"; then echo "it is inside the system directory $system"; return; fi
-		done
-	fi
 }
 # auto derives a limit from the runtime's resources; 0 removes the limit.
 valid_memory_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,8}[mg])$ ]]; }
@@ -248,14 +193,14 @@ valid_cpu_limit() { [[ "$1" =~ ^(auto|0|[1-9][0-9]{0,3}(\.[0-9]{1,2})?|0\.[0-9]{
 # Fields a readable older FORMAT predates; each reads at its default.
 state_field_absent_in_format() {
 	case "$1:$2" in
-		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2|EGRESS:1|EGRESS:2|EGRESS:3) return 0 ;;
+		MOUNT_SSH:1|FORWARD_SSH_AGENT:1|FORWARD_SSH_AGENT:2|MEMORY_LIMIT:1|MEMORY_LIMIT:2|CPU_LIMIT:1|CPU_LIMIT:2) return 0 ;;
 		*) return 1 ;;
 	esac
 }
 validate_state_schema() {
 	local file="$1"
 	STATE_SCHEMA_VALID=1
-	case "$STATE_FORMAT" in 1|2|3|4) ;; *) invalid_state "$file" 'FORMAT must be 1, 2, 3, or 4' ;; esac
+	case "$STATE_FORMAT" in 1|2|3) ;; *) invalid_state "$file" 'FORMAT must be 1, 2, or 3' ;; esac
 	[[ "$STATE_INSTALL_ID" =~ ^[A-Za-z0-9._-]{8,128}$ ]] || invalid_state "$file" 'invalid INSTALL_ID'
 	case "$STATE_RUNTIME" in docker|podman) ;; *) invalid_state "$file" 'invalid RUNTIME' ;; esac
 	same_state_path "$STATE_INSTALL_DIR" "$INSTALL_DIR" || invalid_state "$file" "path mismatch: $STATE_INSTALL_DIR != $INSTALL_DIR"
@@ -293,7 +238,6 @@ validate_state_schema() {
 	case "$STATE_FORWARD_SSH_AGENT" in 0|1) ;; *) invalid_state "$file" 'invalid FORWARD_SSH_AGENT flag' ;; esac
 	valid_memory_limit "$STATE_MEMORY_LIMIT" || invalid_state "$file" 'invalid MEMORY_LIMIT'
 	valid_cpu_limit "$STATE_CPU_LIMIT" || invalid_state "$file" 'invalid CPU_LIMIT'
-	case "$STATE_EGRESS" in open|audit|allowlist) ;; *) invalid_state "$file" 'invalid EGRESS mode' ;; esac
 	[ "$STATE_ORIGIN" = "$REPO" ] || invalid_state "$file" 'noncanonical ORIGIN'
 	if [ "$STATE_EDGE" = 1 ]; then
 		[ -z "$STATE_RELEASE_TAG" ] && [ -z "$STATE_REQUESTED_TAG" ] \
@@ -333,7 +277,7 @@ load_state() {
 		key="${line%%=*}"; value="${line#*=}"
 		[ "$key" != "$line" ] || { echo "Error: malformed Install identity: $file" >&2; return 1; }
 		case "$key" in
-			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT|EGRESS) ;;
+			FORMAT|INSTALL_ID|RUNTIME|INSTALL_DIR|WORKSPACE_DIR|GIT_CONFIG_DIR|HOME_VOLUME|CONTAINER_NAME|IMAGE_ALIAS|IMAGE_REPOSITORY|IMAGE_REF|IMAGE_ID|IMAGE_DIGEST|SOURCE_REF|SOURCE_COMMIT|RELEASE_TAG|REQUESTED_TAG|PUID|PGID|BUILD|EDGE|SHELL_INIT|SHELL_RC|ORIGIN|HOME_VOLUME_ADOPTED|MOUNT_SSH|FORWARD_SSH_AGENT|MEMORY_LIMIT|CPU_LIMIT) ;;
 			*) echo "Error: malformed Install identity: $file (unknown field '$key')" >&2; return 1 ;;
 		esac
 		case "|$seen|" in *"|$key|"*) echo "Error: malformed Install identity: $file (duplicate field '$key')" >&2; return 1 ;; esac
@@ -354,18 +298,16 @@ load_state() {
 			MOUNT_SSH) STATE_MOUNT_SSH="$value" ;;
 			FORWARD_SSH_AGENT) STATE_FORWARD_SSH_AGENT="$value" ;;
 			MEMORY_LIMIT) STATE_MEMORY_LIMIT="$value" ;; CPU_LIMIT) STATE_CPU_LIMIT="$value" ;;
-			EGRESS) STATE_EGRESS="$value" ;;
 		esac
 	done <"$file"
 	for expected in $STATE_KEYS; do
 		# An older FORMAT predates some fields: they must be absent and read at
-		# their defaults (MOUNT_SSH/FORWARD_SSH_AGENT off, resource limits auto, EGRESS open).
+		# their defaults (MOUNT_SSH/FORWARD_SSH_AGENT off, resource limits auto).
 		if state_field_absent_in_format "$expected" "$STATE_FORMAT"; then
 			case "|$seen|" in *"|$expected|"*) echo "Error: malformed Install identity: $file ($expected is not part of FORMAT=$STATE_FORMAT)" >&2; return 1 ;; esac
 			case "$expected" in
 				MOUNT_SSH) STATE_MOUNT_SSH=0 ;; FORWARD_SSH_AGENT) STATE_FORWARD_SSH_AGENT=0 ;;
 				MEMORY_LIMIT) STATE_MEMORY_LIMIT=auto ;; CPU_LIMIT) STATE_CPU_LIMIT=auto ;;
-				EGRESS) STATE_EGRESS=open ;;
 			esac
 			continue
 		fi
@@ -400,7 +342,7 @@ case "$MOUNT_SSH" in 0|1) ;; *) echo "Error: SQUAREBOX_MOUNT_SSH must be 0 or 1 
 # beside an agent, so an older record's opt-in is not carried forward
 # silently: the user must confirm it again.
 LEGACY_MOUNT_SSH_RESET=0
-if [ -z "${SQUAREBOX_MOUNT_SSH:-}" ] && [ "$HAD_STATE" = 1 ] && [ "$STATE_FORMAT" -lt 3 ] && [ "$STATE_MOUNT_SSH" = 1 ]; then
+if [ -z "${SQUAREBOX_MOUNT_SSH:-}" ] && [ "$HAD_STATE" = 1 ] && [ "$STATE_FORMAT" != 3 ] && [ "$STATE_MOUNT_SSH" = 1 ]; then
 	MOUNT_SSH=0; LEGACY_MOUNT_SSH_RESET=1
 fi
 # A forwarded agent lets every container process, including unattended AI agents,
@@ -411,8 +353,6 @@ MEMORY_LIMIT="${SQUAREBOX_MEMORY_LIMIT:-${STATE_MEMORY_LIMIT:-auto}}"
 valid_memory_limit "$MEMORY_LIMIT" || { echo "Error: SQUAREBOX_MEMORY_LIMIT must be auto, 0, or a size such as 8g or 4096m (got '$MEMORY_LIMIT')." >&2; exit 64; }
 CPU_LIMIT="${SQUAREBOX_CPU_LIMIT:-${STATE_CPU_LIMIT:-auto}}"
 valid_cpu_limit "$CPU_LIMIT" || { echo "Error: SQUAREBOX_CPU_LIMIT must be auto, 0, or a CPU count such as 4 or 2.5 (got '$CPU_LIMIT')." >&2; exit 64; }
-EGRESS="${SQUAREBOX_EGRESS:-${STATE_EGRESS:-open}}"
-case "$EGRESS" in open|audit|allowlist) ;; *) echo "Error: SQUAREBOX_EGRESS must be open, audit, or allowlist (got '$EGRESS')." >&2; exit 64 ;; esac
 if [ "$HAD_STATE" = 1 ] && [ "$HOME_VOLUME" != "$STATE_HOME_VOLUME" ]; then
 	echo "Error: cannot change the recorded Managed-home name during rebuild; uninstall this identity first." >&2; exit 1
 fi
@@ -501,7 +441,6 @@ IMAGE_ALIAS_MUTATED=0; PRIOR_IMAGE_ALIAS_ID=""; STATE_WRITTEN=0
 PRIOR_SOURCE_COMMIT=""; HAD_CONTAINER=0; OLD_CONTAINER_RENAMED=0; CANDIDATE_PROMOTED=0
 CANDIDATE_NAME=""; ROLLBACK_NAME=""; HOST_BACKUP_DIR=""; MANAGED_BACKUP_DIR=""
 MANAGED_PATHS=(); MANAGED_EXISTED=()
-EGRESS_CREATED=0; EGRESS_PROMOTED=0; OLD_EGRESS_RENAMED=0; OLD_EGRESS_STOPPED=0; EGRESS_NETWORKS_CREATED=()
 cleanup_install() {
 	local rc=$? owner="" current_id="" rollback_failed=0
 	trap - EXIT
@@ -519,20 +458,6 @@ cleanup_install() {
 			owner="$(rt_cmd inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "$CANDIDATE_NAME" 2>/dev/null || true)"
 			[ "$owner" = "$INSTALL_ID" ] && rt_cmd rm -f "$CANDIDATE_NAME" >/dev/null 2>&1 || rollback_failed=1
 		fi
-		if [ "$EGRESS_PROMOTED" = 1 ]; then
-			rt_cmd rename "$EGRESS_PROXY" "$EGRESS_CANDIDATE" >/dev/null 2>&1 || rollback_failed=1
-		fi
-		if [ "$OLD_EGRESS_RENAMED" = 1 ]; then
-			rt_cmd rename "$EGRESS_ROLLBACK" "$EGRESS_PROXY" >/dev/null 2>&1 || rollback_failed=1
-		fi
-		if [ "$EGRESS_CREATED" = 1 ]; then
-			owner="$(rt_cmd inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "$EGRESS_CANDIDATE" 2>/dev/null || true)"
-			[ "$owner" = "$INSTALL_ID" ] && rt_cmd rm -f "$EGRESS_CANDIDATE" >/dev/null 2>&1 || rollback_failed=1
-		fi
-		if [ "$OLD_EGRESS_STOPPED" = 1 ]; then rt_cmd start "$EGRESS_PROXY" >/dev/null 2>&1 || rollback_failed=1; fi
-		for _egress_network in ${EGRESS_NETWORKS_CREATED[@]+"${EGRESS_NETWORKS_CREATED[@]}"}; do
-			rt_cmd network rm "$_egress_network" >/dev/null 2>&1 || rollback_failed=1
-		done
 		if [ "$VOLUME_CREATED" = 1 ] && rt_cmd volume inspect "$HOME_VOLUME" >/dev/null 2>&1; then
 			owner="$(rt_cmd volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$HOME_VOLUME" 2>/dev/null || true)"
 			[ "$owner" = "$INSTALL_ID" ] && rt_cmd volume rm "$HOME_VOLUME" >/dev/null 2>&1 || true
@@ -751,10 +676,6 @@ owned_label() {
 			if ! value="$(rt_cmd volume inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$2" 2>/dev/null)"; then
 				echo "Error: unable to verify ownership label for Managed home '$2'." >&2; return 1
 			fi ;;
-		network)
-			if ! value="$(rt_cmd network inspect -f '{{ index .Labels "io.squarebox.install-id" }}' "$2" 2>/dev/null)"; then
-				echo "Error: unable to verify ownership label for network '$2'." >&2; return 1
-			fi ;;
 		*) echo "Error: unknown managed-resource type '$1'." >&2; return 1 ;;
 	esac
 	case "$value" in '<no value>'|'<nil>') value="" ;; esac
@@ -859,28 +780,7 @@ _transaction_suffix="${_transaction_suffix:0:12}"
 _candidate_prefix="${CONTAINER_NAME:0:96}"
 CANDIDATE_NAME="${_candidate_prefix}-candidate-${_transaction_suffix}"
 ROLLBACK_NAME="${_candidate_prefix}-rollback-${_transaction_suffix}"
-# Egress resources (ADR 0013) derive their names from the container, so the
-# Install identity records only the mode.
-EGRESS_PROXY="${CONTAINER_NAME}-egress"
-EGRESS_CANDIDATE="${_candidate_prefix}-egress-candidate-${_transaction_suffix}"
-EGRESS_ROLLBACK="${_candidate_prefix}-egress-rollback-${_transaction_suffix}"
-EGRESS_INNER="${CONTAINER_NAME}-egress-inner"; EGRESS_OUTER="${CONTAINER_NAME}-egress-outer"
-EGRESS_BINARY=/usr/local/lib/squarebox/egress/egress-proxy
-HAD_EGRESS=0
-PRIOR_EGRESS="$STATE_EGRESS" # publishing the new record reloads STATE_EGRESS
-if [ "$EGRESS" != open ] || [ "$PRIOR_EGRESS" != open ]; then
-	if rt_cmd container inspect "$EGRESS_PROXY" >/dev/null 2>&1; then
-		_e_owner="$(owned_label container "$EGRESS_PROXY")"
-		[ "$_e_owner" = "$INSTALL_ID" ] || { echo "Error: container '$EGRESS_PROXY' is not owned by this Install identity." >&2; exit 1; }
-		HAD_EGRESS=1
-	fi
-	for _egress_network in "$EGRESS_INNER" "$EGRESS_OUTER"; do
-		rt_cmd network inspect "$_egress_network" >/dev/null 2>&1 || continue
-		_e_owner="$(owned_label network "$_egress_network")"
-		[ "$_e_owner" = "$INSTALL_ID" ] || { echo "Error: network '$_egress_network' is not owned by this Install identity." >&2; exit 1; }
-	done
-fi
-for _transaction_name in "$CANDIDATE_NAME" "$ROLLBACK_NAME" "$EGRESS_CANDIDATE" "$EGRESS_ROLLBACK"; do
+for _transaction_name in "$CANDIDATE_NAME" "$ROLLBACK_NAME"; do
 	if rt_cmd container inspect "$_transaction_name" >/dev/null 2>&1; then
 		echo "Error: lifecycle transaction name already exists: '$_transaction_name'." >&2
 		echo "       Inspect and remove or rename that stale container before retrying." >&2
@@ -1176,83 +1076,6 @@ elif [ -d "$USER_HOME/.ssh" ]; then
 	echo "Note: no SSH agent is forwarded and ~/.ssh is not mounted. Start an agent and rebuild with SQUAREBOX_FORWARD_SSH_AGENT=1, or rebuild with SQUAREBOX_MOUNT_SSH=1 to mount ~/.ssh (including private keys) read-only."
 fi
 
-# Egress filtering (ADR 0013). squarebox's only network is internal, so the
-# proxy sidecar is its only route out. The policy lives in the image and in a
-# host file mounted into the sidecar alone; no container process can edit it.
-create_egress_network() {
-	local name="$1"; shift
-	rt_cmd network create --label "$MANAGED_LABEL=true" --label "$IDENTITY_LABEL=$INSTALL_ID" "$@" "$name" >/dev/null 2>&1 || return 1
-	EGRESS_NETWORKS_CREATED+=("$name")
-}
-EGRESS_ALLOWLIST="$INSTALL_DIR/.squarebox/egress-allowlist"
-if [ "$EGRESS" != open ]; then
-	[ -f "$INSTALL_DIR/egress/allowlist.example" ] || {
-		echo "Error: the selected source does not support SQUAREBOX_EGRESS=$EGRESS; choose a newer Release or set SQUAREBOX_EGRESS=open." >&2; exit 1;
-	}
-	[ ! -L "$EGRESS_ALLOWLIST" ] && { [ ! -e "$EGRESS_ALLOWLIST" ] || [ -f "$EGRESS_ALLOWLIST" ]; } || {
-		echo "Error: the egress allowlist must be a regular file, not a symlink: $EGRESS_ALLOWLIST" >&2; exit 1;
-	}
-	[ -e "$EGRESS_ALLOWLIST" ] || cp -- "$INSTALL_DIR/egress/allowlist.example" "$EGRESS_ALLOWLIST"
-	# The sidecar runs as an unprivileged user; the list holds no secrets.
-	chmod 644 "$EGRESS_ALLOWLIST" 2>/dev/null || true
-	if ! rt_cmd network inspect "$EGRESS_INNER" >/dev/null 2>&1; then
-		# Without an isolated gateway, services listening on all host interfaces
-		# stay reachable at the bridge address. Docker added the option in v28.
-		if [ "$RUNTIME" = docker ] && create_egress_network "$EGRESS_INNER" --internal --opt com.docker.network.bridge.gateway_mode_ipv4=isolated; then :
-		elif create_egress_network "$EGRESS_INNER" --internal; then
-			echo "Warning: this runtime cannot isolate the network gateway (Docker 28 or newer can). Internet egress is filtered, but squarebox may still reach host services that listen on all interfaces." >&2
-		else echo "Error: unable to create the internal network '$EGRESS_INNER'." >&2; exit 1
-		fi
-	fi
-	[ "$(rt_cmd network inspect -f '{{.Internal}}' "$EGRESS_INNER" 2>/dev/null || true)" = true ] || {
-		echo "Error: network '$EGRESS_INNER' is not internal, so egress would not be enforced." >&2; exit 1;
-	}
-	if ! rt_cmd network inspect "$EGRESS_OUTER" >/dev/null 2>&1; then
-		create_egress_network "$EGRESS_OUTER" || { echo "Error: unable to create the network '$EGRESS_OUTER'." >&2; exit 1; }
-	fi
-	EGRESS_OPTS=(--label "$MANAGED_LABEL=true" --label "$IDENTITY_LABEL=$INSTALL_ID"
-		--network "$EGRESS_INNER" --network-alias squarebox-egress --user 65534:65534
-		--cap-drop=ALL --security-opt no-new-privileges --read-only --pids-limit=512
-		-v "$(bind_spec "$EGRESS_ALLOWLIST" /etc/squarebox-egress-allowlist "$ro_bind_mode")")
-	# Bound the decision log so container traffic cannot fill the host's disk.
-	if [ "$RUNTIME" = podman ]; then EGRESS_OPTS+=(--security-opt label=disable --log-driver k8s-file --log-opt max-size=10mb)
-	else EGRESS_OPTS+=(--log-driver json-file --log-opt max-size=10m --log-opt max-file=3)
-	fi
-	echo "Starting egress proxy ($EGRESS)..."
-	_create_log="$(mktemp)"
-	if ! rt_cmd create --name "$EGRESS_CANDIDATE" "${EGRESS_OPTS[@]}" --entrypoint "$EGRESS_BINARY" "$IMAGE_ALIAS" \
-		-mode "$EGRESS" -operator-list /etc/squarebox-egress-allowlist >"$_create_log" 2>&1; then
-		cat "$_create_log" >&2; exit 1
-	fi
-	rm -f "$_create_log"
-	EGRESS_CREATED=1
-	rt_cmd network connect "$EGRESS_OUTER" "$EGRESS_CANDIDATE" >/dev/null
-	# Both proxies answer to one network alias, so only one may run at a time.
-	if [ "$HAD_EGRESS" = 1 ] && [ "$(rt_cmd inspect -f '{{.State.Running}}' "$EGRESS_PROXY" 2>/dev/null || true)" = true ]; then
-		rt_cmd stop "$EGRESS_PROXY" >/dev/null
-		OLD_EGRESS_STOPPED=1
-	fi
-	_egress_ready=0
-	if rt_cmd start "$EGRESS_CANDIDATE" >/dev/null; then
-		for _attempt in 1 2 3 4 5 6 7 8 9 10; do
-			if rt_cmd exec "$EGRESS_CANDIDATE" "$EGRESS_BINARY" -check >/dev/null 2>&1; then _egress_ready=1; break; fi
-			sleep 0.5
-		done
-	fi
-	if [ "$_egress_ready" != 1 ]; then
-		rt_cmd logs "$EGRESS_CANDIDATE" >&2 || true
-		echo "Error: the egress proxy did not start; check $EGRESS_ALLOWLIST." >&2; exit 1
-	fi
-	fail_at egress-start
-	RT_OPTS+=(--network "$EGRESS_INNER" -e "SQUAREBOX_EGRESS=$EGRESS" -e NODE_USE_ENV_PROXY=1)
-	for _proxy_variable in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do RT_OPTS+=(-e "$_proxy_variable=http://squarebox-egress:3128"); done
-	RT_OPTS+=(-e "NO_PROXY=localhost,127.0.0.1,::1" -e "no_proxy=localhost,127.0.0.1,::1")
-	# Docker's embedded DNS resolves container names itself and forwards the rest
-	# from inside the container, where nothing listens: external lookups fail
-	# at once, also on engines that forward them from internal networks.
-	[ "$RUNTIME" != docker ] || RT_OPTS+=(--dns 127.0.0.1)
-fi
-
 echo "Creating Candidate container..."
 _create_log="$(mktemp)"
 if ! rt_cmd create -it --name "$CANDIDATE_NAME" "${RT_OPTS[@]}" "${RT_VOLUMES[@]}" "$IMAGE_ALIAS" >"$_create_log" 2>&1; then
@@ -1278,7 +1101,7 @@ write_state() {
 		case "$value" in *$'\n'*|*$'\r'*) echo "Error: newline in Install identity value." >&2; return 1 ;; esac
 	done
 	{
-		printf 'FORMAT=4\nINSTALL_ID=%s\nRUNTIME=%s\n' "$INSTALL_ID" "$RUNTIME"
+		printf 'FORMAT=3\nINSTALL_ID=%s\nRUNTIME=%s\n' "$INSTALL_ID" "$RUNTIME"
 		printf 'INSTALL_DIR=%s\nWORKSPACE_DIR=%s\nGIT_CONFIG_DIR=%s\n' "$INSTALL_DIR" "$WORKSPACE_DIR" "$GIT_CONFIG_DIR"
 		printf 'HOME_VOLUME=%s\nCONTAINER_NAME=%s\nIMAGE_ALIAS=%s\n' "$HOME_VOLUME" "$CONTAINER_NAME" "$IMAGE_ALIAS"
 		printf 'IMAGE_REPOSITORY=%s\nIMAGE_REF=%s\nIMAGE_ID=%s\nIMAGE_DIGEST=%s\n' "$IMAGE_REPOSITORY" "$IMAGE_REF" "$IMAGE_ID" "$IMAGE_DIGEST"
@@ -1286,7 +1109,7 @@ write_state() {
 		printf 'PUID=%s\nPGID=%s\nBUILD=%s\nEDGE=%s\n' "$PUID" "$PGID" "$BUILD" "$EDGE"
 		printf 'SHELL_INIT=%s\nSHELL_RC=%s\nORIGIN=%s\nHOME_VOLUME_ADOPTED=%s\n' "$SHELL_INIT" "$SHELL_RC" "$REPO" "$HOME_VOLUME_ADOPTED"
 		printf 'MOUNT_SSH=%s\nFORWARD_SSH_AGENT=%s\n' "$MOUNT_SSH" "$FORWARD_SSH_AGENT"
-		printf 'MEMORY_LIMIT=%s\nCPU_LIMIT=%s\nEGRESS=%s\n' "$MEMORY_LIMIT" "$CPU_LIMIT" "$EGRESS"
+		printf 'MEMORY_LIMIT=%s\nCPU_LIMIT=%s\n' "$MEMORY_LIMIT" "$CPU_LIMIT"
 	} >"$tmp"
 	chmod 600 "$tmp" 2>/dev/null || true
 	if ! load_state "$tmp"; then rm -f -- "$tmp"; return 1; fi
@@ -1388,9 +1211,9 @@ printf -v _q_install_id '%q' "$INSTALL_ID"
 _shell_init_tmp="$(mktemp "${SHELL_INIT}.sqrbx.XXXXXX")"
 {
 	printf '# squarebox-install-id=%s\n# Managed by squarebox from %q.\n' "$INSTALL_ID" "$STATE_FILE"
-	printf '_sq_install=%s\n_sq_runtime=%s\n_sq_container=%s\n_sq_install_id=%s\n_sq_egress=%s\n' "$_q_install" "$_q_runtime" "$_q_container" "$_q_install_id" "$EGRESS"
+	printf '_sq_install=%s\n_sq_runtime=%s\n_sq_container=%s\n_sq_install_id=%s\n' "$_q_install" "$_q_runtime" "$_q_container" "$_q_install_id"
 	cat <<'EOF'
-unalias sqrbx squarebox sqrbx-rebuild squarebox-rebuild sqrbx-uninstall squarebox-uninstall sqrbx-egress squarebox-egress 2>/dev/null || true
+unalias sqrbx squarebox sqrbx-rebuild squarebox-rebuild sqrbx-uninstall squarebox-uninstall 2>/dev/null || true
 _sq_rt() {
   if [ -n "${MSYSTEM:-}" ]; then MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${_sq_runtime}" "$@"
   else "${_sq_runtime}" "$@"
@@ -1403,36 +1226,6 @@ _sq_rt_interactive() {
     _sq_rt "$@"
   fi
 }
-_sq_egress_owned() {
-  [ "$(_sq_rt inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "${_sq_container}-egress" 2>/dev/null || true)" = "$_sq_install_id" ] && return 0
-  echo "squarebox: egress proxy '${_sq_container}-egress' is missing or not owned by this Install identity; run sqrbx-rebuild" >&2
-  return 1
-}
-# Waits for the proxy, which exits when an allowlist line is malformed.
-_sq_egress_ready() {
-  for _sq_try in 1 2 3 4 5 6 7 8 9 10; do
-    _sq_rt exec "${_sq_container}-egress" /usr/local/lib/squarebox/egress/egress-proxy -check >/dev/null 2>&1 && return 0
-    sleep 0.5
-  done
-  _sq_rt logs --tail 5 "${_sq_container}-egress" >&2
-  echo "squarebox: the egress proxy is not running, so squarebox has no network; fix ${_sq_install}/.squarebox/egress-allowlist, then run sqrbx-egress reload" >&2
-  return 1
-}
-sqrbx-egress() {
-  if [ "$_sq_egress" = open ]; then
-    echo "squarebox: egress is not filtered; rebuild with SQUAREBOX_EGRESS=audit or allowlist" >&2
-    return 1
-  fi
-  _sq_egress_owned || return 1
-  case "${1:-status}" in
-    status) echo "Mode: $_sq_egress"; echo "Your allowlist: ${_sq_install}/.squarebox/egress-allowlist"; _sq_egress_ready && echo "Proxy: running" ;;
-    log) shift; _sq_rt logs "$@" "${_sq_container}-egress" ;;
-    denied) _sq_rt logs "${_sq_container}-egress" 2>&1 | awk '$2 == "DENY" || $2 == "WOULD-DENY" { print $2, $4, $5 }' | sort | uniq -c | sort -rn ;;
-    reload) _sq_rt restart "${_sq_container}-egress" >/dev/null && _sq_egress_ready && echo "Allowlist reloaded." ;;
-    *) echo "Usage: sqrbx-egress [status|log [-f]|denied|reload]" >&2; return 64 ;;
-  esac
-}
-squarebox-egress() { sqrbx-egress "$@"; }
 sqrbx() {
   if [ "${1:-}" = uninstall ]; then shift; "${_sq_install}/uninstall.sh" "$@"; return; fi
   _sq_owner="$(_sq_rt inspect -f '{{ index .Config.Labels "io.squarebox.install-id" }}' "${_sq_container}" 2>/dev/null || true)"
@@ -1442,11 +1235,6 @@ sqrbx() {
   fi
   if [ "$(_sq_rt inspect -f '{{.State.Running}}' "${_sq_container}" 2>/dev/null)" = true ]; then
     _sq_rt stop "${_sq_container}" >/dev/null 2>&1 || true
-  fi
-  if [ "$_sq_egress" != open ]; then
-    _sq_egress_owned || return 1
-    _sq_rt start "${_sq_container}-egress" >/dev/null || return 1
-    _sq_egress_ready || return 1
   fi
   _sq_rt_interactive start -ai "${_sq_container}"
 }
@@ -1504,11 +1292,6 @@ if [ "$HAD_CONTAINER" = 1 ]; then
 fi
 rt_cmd rename "$CANDIDATE_NAME" "$CONTAINER_NAME"
 CANDIDATE_PROMOTED=1
-if [ "$EGRESS" != open ]; then
-	if [ "$HAD_EGRESS" = 1 ]; then rt_cmd rename "$EGRESS_PROXY" "$EGRESS_ROLLBACK"; OLD_EGRESS_RENAMED=1; fi
-	rt_cmd rename "$EGRESS_CANDIDATE" "$EGRESS_PROXY"
-	EGRESS_PROMOTED=1
-fi
 fail_at candidate-promoted
 fail_at state-publish
 write_state
@@ -1522,21 +1305,6 @@ if [ "$OLD_CONTAINER_RENAMED" = 1 ]; then
 		echo "Warning: committed successfully but could not remove prior container '$ROLLBACK_NAME'." >&2
 		echo "Recovery: verify '$CONTAINER_NAME', then run: $RUNTIME rm -f '$ROLLBACK_NAME'" >&2
 	}
-fi
-
-# The prior container is gone, so its proxy and, when leaving egress filtering,
-# the networks are unused.
-_stale_egress=()
-[ "$OLD_EGRESS_RENAMED" = 0 ] || _stale_egress+=("$EGRESS_ROLLBACK")
-[ "$EGRESS:$HAD_EGRESS" != open:1 ] || _stale_egress+=("$EGRESS_PROXY")
-for _stale in ${_stale_egress[@]+"${_stale_egress[@]}"}; do
-	rt_cmd rm -f "$_stale" >/dev/null || echo "Warning: could not remove prior egress proxy '$_stale'; remove it with: $RUNTIME rm -f '$_stale'" >&2
-done
-if [ "$EGRESS" = open ] && [ "$PRIOR_EGRESS" != open ]; then
-	for _egress_network in "$EGRESS_INNER" "$EGRESS_OUTER"; do
-		rt_cmd network inspect "$_egress_network" >/dev/null 2>&1 || continue
-		rt_cmd network rm "$_egress_network" >/dev/null || echo "Warning: could not remove network '$_egress_network'." >&2
-	done
 fi
 
 echo "Install identity recorded at $STATE_FILE"
