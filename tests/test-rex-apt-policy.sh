@@ -8,6 +8,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SETUP="$ROOT/setup.sh"
+LIB="$ROOT/scripts/lib/tool-lib.sh"
 
 fail() {
 	echo "FAIL: $*" >&2
@@ -15,10 +16,10 @@ fail() {
 }
 
 value_of() {
-	sed -n "s/^$1=\"\\([^\"]*\\)\"\$/\\1/p" "$SETUP"
+	sed -n "s/^$1=\"\\([^\"]*\\)\".*/\\1/p" "$LIB"
 }
 
-[ "$(grep -c '^SB_REX_KEY_FINGERPRINTS=' "$SETUP")" -eq 1 ] \
+[ "$(grep -c '^SB_REX_KEY_FINGERPRINTS=' "$LIB")" -eq 1 ] \
 	|| fail "SB_REX_KEY_FINGERPRINTS must be declared exactly once"
 read -r -a fingerprints <<<"$(value_of SB_REX_KEY_FINGERPRINTS)"
 [ "${#fingerprints[@]}" -ge 1 ] || fail "SB_REX_KEY_FINGERPRINTS is empty"
@@ -33,43 +34,50 @@ for var in SB_REX_APT_URL SB_REX_KEY_URL; do
 done
 [ "$(value_of SB_REX_APT_SUITE)" = stable ] || fail "Rex must install from the stable suite"
 
-# Extract the installer body and check ordering inside it.
-body=$(awk '/^_install_rex_inner\(\) \{/{on=1} on{print} on && /^}/{exit}' "$SETUP")
-[ -n "$body" ] || fail "setup.sh does not define _install_rex_inner"
-line() { printf '%s\n' "$body" | grep -nF -- "$1" | head -n1 | cut -d: -f1 || true; }
-verify=$(line 'sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS"')
-dearmor=$(line '--dearmor')
-source_list=$(line 'signed-by=')
-update=$(line '-qq update')
-download=$(line '-qq download rex')
-install=$(line 'apt_install --allow-downgrades "$deb"')
-hold=$(line 'apt-mark hold rex')
-for name in verify dearmor source_list update download install hold; do
-	[ -n "${!name}" ] || fail "_install_rex_inner is missing its $name step"
+# Extract each function body and check ordering inside it.
+body_of() { awk -v start="$1" 'index($0, start) == 1 {on=1} on{print} on && /^[})]/{exit}' "$LIB"; }
+index=$(body_of '_sb_rex_index() {')
+installer=$(body_of 'sb_rex_install() (')
+[ -n "$index" ] && [ -n "$installer" ] || fail "tool-lib.sh does not define the Rex index and install functions"
+line() { printf '%s\n' "$1" | grep -nF -- "$2" | head -n1 | cut -d: -f1 || true; }
+verify=$(line "$index" 'sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS"')
+dearmor=$(line "$index" '--dearmor')
+source_list=$(line "$index" 'signed-by=')
+update=$(line "$index" '-qq update')
+refresh=$(line "$installer" '_sb_rex_index "$work" || exit 1')
+download=$(line "$installer" '-qq download rex')
+extract=$(line "$installer" 'dpkg-deb -x')
+runs=$(line "$installer" '"$staged" version')
+promote=$(line "$installer" 'mv -fT -- "$staged" "$bin/rex"')
+for name in verify dearmor source_list update refresh download extract runs promote; do
+	[ -n "${!name}" ] || fail "the Rex installer is missing its $name step"
 done
-[ "$verify" -lt "$dearmor" ] && [ "$dearmor" -lt "$source_list" ] \
+[ "$verify" -lt "$dearmor" ] && [ "$dearmor" -lt "$source_list" ] && [ "$source_list" -lt "$update" ] \
 	|| fail "the Rex key must be fingerprint-verified before it becomes an APT signer"
-[ "$source_list" -lt "$update" ] && [ "$update" -lt "$download" ] && [ "$download" -lt "$install" ] \
-	|| fail "Rex must authenticate its index and download before installing"
-[ "$install" -lt "$hold" ] || fail "Rex must be held against same-named archive packages after install"
+[ "$refresh" -lt "$download" ] && [ "$download" -lt "$extract" ] \
+	|| fail "Rex must authenticate its index and download before extracting"
+[ "$extract" -lt "$runs" ] && [ "$runs" -lt "$promote" ] \
+	|| fail "a new Rex must run before it replaces the installed one"
+printf '%s\n' "$installer" | grep -Eq 'sudo|apt_install|dpkg (-i|--install)|apt-get [^|]*install' \
+	&& fail "Rex must be installed in the Managed home, not as a system package"
 # The fingerprint rule itself is shared with the image build and checked by
-# test-apt-key-policy.sh; setup must not carry a private copy.
-grep -Fq 'awk -F: '"'"'$1 == "pub"' "$SETUP" \
-	&& fail "setup.sh duplicates the APT key fingerprint rule instead of using sb_verify_apt_key"
+# test-apt-key-policy.sh; there must be no second copy.
+[ "$(cat "$SETUP" "$LIB" | grep -Fc 'awk -F: '"'"'$1 == "pub"')" -eq 1 ] \
+	|| fail "the APT key fingerprint rule must exist once, in sb_verify_apt_key"
 
 # APT must stay confined to private state and secure defaults.
 for opt in 'Dir::Etc::SourceList=$work/' 'Dir::Etc::SourceParts=$work/' 'Dir::State::Lists=$work/' \
-	'Dir::Cache=$work/' 'Acquire::AllowInsecureRepositories=false' \
+	'Dir::State::status=$work/' 'Dir::Cache=$work/' 'Acquire::AllowInsecureRepositories=false' \
 	'Acquire::AllowDowngradeToInsecureRepositories=false' 'APT::Get::AllowUnauthenticated=false'; do
-	printf '%s\n' "$body" | grep -Fq -- "$opt" || fail "Rex APT configuration lacks $opt"
+	printf '%s\n' "$index" | grep -Fq -- "$opt" || fail "Rex APT configuration lacks $opt"
 done
-if grep -Eq 'trusted=yes|allow-unauthenticated|AllowUnauthenticated=(true|1)|AllowInsecureRepositories=(true|1)' "$SETUP"; then
-	fail "setup.sh weakens APT authentication"
+if grep -Eq 'trusted=yes|allow-unauthenticated|AllowUnauthenticated=(true|1)|AllowInsecureRepositories=(true|1)' "$SETUP" "$LIB"; then
+	fail "the Rex installer weakens APT authentication"
 fi
-if grep -Eq '/etc/apt/(sources\.list|keyrings|trusted\.gpg)' "$SETUP"; then
-	fail "setup.sh must not add third-party sources or keys to squarebox's system APT configuration"
+if grep -Eq '/etc/apt/(sources\.list|keyrings|trusted\.gpg)' "$SETUP" "$LIB"; then
+	fail "setup must not add third-party sources or keys to squarebox's system APT configuration"
 fi
-if grep -Eq 'curl[^|]*(\.gpg|\.asc|keyring)[^|]*\|' "$SETUP"; then
+if grep -Eq 'curl[^|]*(\.gpg|\.asc|keyring)[^|]*\|' "$SETUP" "$LIB"; then
 	fail "an APT key is piped from curl without fingerprint verification"
 fi
 

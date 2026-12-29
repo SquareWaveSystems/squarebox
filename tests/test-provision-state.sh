@@ -169,38 +169,33 @@ fi
 rm -f "$BIN/pwsh" "$STATE/shell"
 rm -rf "$HOME_DIR/.config/powershell"
 
-# Rex is container-tier (dpkg installs it into /usr/bin), so a replaced container reconciles it.
-printf 'rex\n' > "$STATE/multiplexer"
-if PATH="$BIN" box_reconcile_needed; then
-	ok "missing container-tier rex requires reconciliation"
-else
-	not_ok "missing container-tier rex requires reconciliation"
-fi
+# Rex lives in the Managed home, so a replaced container keeps it. A system command with the
+# same name (Debian's Perl Rex) is neither accepted as Rex nor started.
 REX_CALLS="$TMP/rex.calls"
+REX_BIN="$HOME_DIR/.local/bin/rex"
+mkdir -p "${REX_BIN%/*}"
+printf 'rex\n' > "$STATE/multiplexer"
 cat > "$BIN/rex" <<REX
 #!/bin/bash
 printf '%s\n' "\$*" >> '$REX_CALLS'
 exit "\${REX_FIXTURE_RC:-0}"
 REX
 chmod +x "$BIN/rex"
-# An unheld `rex` may be the archive's unrelated Perl Rex, so it is not observed.
-printf '#!/bin/bash\nexit 1\n' > "$BIN/dpkg-query"
-chmod +x "$BIN/dpkg-query"
 if PATH="$BIN" box_reconcile_needed; then
-	ok "an unheld rex package requires reconciliation"
+	ok "a selected Rex missing from the Managed home requires reconciliation"
 else
-	not_ok "an unheld rex package requires reconciliation"
+	not_ok "a selected Rex missing from the Managed home requires reconciliation"
 fi
 if PATH="$BIN" start_rex_server 2>/dev/null && [ ! -s "$REX_CALLS" ]; then
-	ok "an unheld rex is never started as the Rex server"
+	ok "a system command named rex is never started as the Rex server"
 else
-	not_ok "an unheld rex is never started as the Rex server"
+	not_ok "a system command named rex is never started as the Rex server"
 fi
-printf '#!/bin/bash\nprintf "hold ok installed"\n' > "$BIN/dpkg-query"
+mv "$BIN/rex" "$REX_BIN"
 if PATH="$BIN" box_reconcile_needed; then
-	not_ok "observed rex needs no reconciliation"
+	not_ok "a Rex in the Managed home needs no reconciliation"
 else
-	ok "observed rex needs no reconciliation"
+	ok "a Rex in the Managed home needs no reconciliation"
 fi
 
 # The entrypoint starts the selected server, socket-only unless the Managed-home
@@ -252,7 +247,7 @@ printf 'tmux\n' > "$STATE/multiplexer"
 PATH="$BIN" start_rex_server 2>"$TMP/rex-start.err"
 assert_true "[ ! -s '$REX_CALLS' ]" \
 	"an unselected Rex is never started"
-rm -f "$BIN/rex" "$BIN/dpkg-query" "$REX_CALLS" "$STATE/multiplexer"
+rm -f "$REX_BIN" "$REX_CALLS" "$STATE/multiplexer"
 
 # Exercise the real non-interactive reconcile path with a fixture tmux as the
 # observed package and a fixture tool library (this path performs no network).
@@ -457,78 +452,6 @@ if command -v script >/dev/null 2>&1; then
 else
 	ok "cancel/empty pseudo-terminal test skipped (script utility unavailable)"
 fi
-
-# One machine ID per Managed home, so packages and Rex see the same machine
-# after container replacement (ADR 0012). Runs against temp files as the test user.
-MID_HOME="$TMP/mid-home"; MID_ETC="$TMP/mid-etc"
-mkdir -p "$MID_HOME"
-mid() { SQUAREBOX_MANAGED_HOME="$MID_HOME" SQUAREBOX_MACHINE_ID_FILE="$MID_ETC" ensure_machine_id 2>"$TMP/mid.err"; }
-SAVED_ID=0123456789abcdef0123456789abcdef
-OTHER_ID=fedcba9876543210fedcba9876543210
-
-: > "$MID_ETC"
-mid
-GEN_ID=$(cat "$MID_ETC")
-assert_true "machine_id_valid '$GEN_ID' && [ \"\$(cat '$MID_HOME/.squarebox-machine-id')\" = '$GEN_ID' ]" \
-	"a first start with the image's empty machine ID generates one and saves it"
-: > "$MID_ETC"
-mid
-assert_true "[ \"\$(cat '$MID_ETC')\" = '$GEN_ID' ]" \
-	"a replaced container gets the saved machine ID back"
-
-printf '%s\n' "$OTHER_ID" > "$MID_ETC"
-mid
-assert_true "[ \"\$(cat '$MID_ETC')\" = '$GEN_ID' ] && [ \"\$(cat '$MID_HOME/.squarebox-machine-id')\" = '$GEN_ID' ]" \
-	"the saved machine ID replaces a different generated one"
-
-rm -f "$MID_HOME/.squarebox-machine-id"
-printf '%s\n' "$SAVED_ID" > "$MID_ETC"
-mid
-assert_true "[ \"\$(cat '$MID_HOME/.squarebox-machine-id')\" = '$SAVED_ID' ] && [ \"\$(cat '$MID_ETC')\" = '$SAVED_ID' ]" \
-	"a valid existing machine ID (such as a host bind mount) is adopted and saved"
-
-printf 'not-an-id\n' > "$MID_HOME/.squarebox-machine-id"
-printf '%s\n' "$OTHER_ID" > "$MID_ETC"
-mid
-assert_true "[ \"\$(cat '$MID_HOME/.squarebox-machine-id')\" = '$OTHER_ID' ]" \
-	"an invalid saved machine ID is replaced"
-printf '00000000000000000000000000000000\n' > "$MID_HOME/.squarebox-machine-id"
-: > "$MID_ETC"
-mid
-assert_true "! grep -qx 00000000000000000000000000000000 '$MID_ETC' && machine_id_valid \"\$(cat '$MID_ETC')\"" \
-	"an all-zero saved machine ID is never used"
-
-rm -f "$MID_HOME/.squarebox-machine-id"
-printf '%s\n' "$SAVED_ID" > "$TMP/mid-target"
-ln -s "$TMP/mid-target" "$MID_HOME/.squarebox-machine-id"
-printf '%s\n' "$OTHER_ID" > "$MID_ETC"
-mid
-assert_true "[ -L '$MID_HOME/.squarebox-machine-id' ] && [ \"\$(cat '$TMP/mid-target')\" = '$SAVED_ID' ] && [ \"\$(cat '$MID_ETC')\" = '$OTHER_ID' ] && grep -q symlink '$TMP/mid.err'" \
-	"a symlinked saved machine ID is neither read nor written"
-rm -f "$MID_HOME/.squarebox-machine-id"
-
-printf '%s\n' "$SAVED_ID" > "$MID_HOME/.squarebox-machine-id"
-printf '%s\n' "$OTHER_ID" > "$MID_ETC"
-chmod 444 "$MID_ETC"
-if [ "$(id -u)" != 0 ]; then
-	if mid; then
-		assert_true "[ \"\$(cat '$MID_ETC')\" = '$OTHER_ID' ] && [ \"\$(cat '$MID_HOME/.squarebox-machine-id')\" = '$SAVED_ID' ] && grep -q 'not writable' '$TMP/mid.err'" \
-			"a read-only machine ID is kept with a warning and the saved one is untouched"
-	else
-		not_ok "a read-only machine ID never fails the container start"
-	fi
-else
-	ok "read-only machine ID test skipped (running as root)"
-fi
-chmod 644 "$MID_ETC"
-
-# The root path pins the machine ID before container-tier reconciliation installs
-# packages (systemd keeps a valid existing ID) and before Rex starts.
-MID_CALL=$(grep -n '^	ensure_machine_id setpriv' "$ROOT/scripts/squarebox-entrypoint.sh" | cut -d: -f1)
-RECONCILE_CALL=$(grep -n '^	if box_reconcile_needed; then' "$ROOT/scripts/squarebox-entrypoint.sh" | tail -n 1 | cut -d: -f1)
-REX_CALL=$(grep -n '^	start_rex_server setpriv' "$ROOT/scripts/squarebox-entrypoint.sh" | cut -d: -f1)
-assert_true "[ -n '$MID_CALL' ] && [ -n '$RECONCILE_CALL' ] && [ -n '$REX_CALL' ] && [ '$MID_CALL' -lt '$RECONCILE_CALL' ] && [ '$MID_CALL' -lt '$REX_CALL' ]" \
-	"the entrypoint pins the machine ID before reconciliation and Rex start"
 
 printf '1..%d\n' "$((PASS + FAIL))"
 [ "$FAIL" -eq 0 ]

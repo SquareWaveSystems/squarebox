@@ -690,7 +690,7 @@ sb_verify() {
 
 # Trust an APT signing key only when its primary-key fingerprint set (subkeys
 # ignored) exactly matches the pinned, space-separated set. Shared by the image
-# build (GitHub CLI, Eza) and setup's Rex install so the rule cannot drift.
+# build (GitHub CLI, Eza) and the Rex install below so the rule cannot drift.
 #   sb_verify_apt_key NAME KEY_FILE "FPR [FPR...]" GNUPGHOME
 sb_verify_apt_key() {
 	local name="$1" file="$2" expected="$3" gnupg_home="$4" actual want
@@ -712,6 +712,118 @@ sb_verify_apt_key() {
 	fi
 	echo "Verified ${name} APT signing key: ${actual}"
 }
+
+# ── Rex ──────────────────────────────────────────────────────────────
+#
+# Rex has no GitHub release assets, so it is not in the registry. It comes from its
+# vendor's signed APT repository through a private, unprivileged APT configuration, and
+# only its programs are copied into ~/.local/bin. Nothing is installed with dpkg, so Rex
+# survives container replacement and brings no other packages with it (ADR 0012). To
+# rotate the key, verify the new fingerprint out-of-band (docs/maintaining.md).
+SB_REX_APT_URL="https://pkgs.superlogical.com/rex/apt" # files redirect to https://dl.superlogical.com
+SB_REX_APT_SUITE="stable"
+SB_REX_KEY_URL="https://pkgs.superlogical.com/rex/keys/rex.asc"
+SB_REX_KEY_FINGERPRINTS="E28636AC71905C6DDE40C1EDFAA6B80F641307A7"
+
+# Refresh the signed index into private APT state below $1 and set _SB_REX_APT to the
+# options that select it. The empty dpkg status keeps an unrelated system package named
+# `rex` (Debian's Perl Rex) out of the version choice.
+_sb_rex_index() {
+	local work="$1" log
+	mkdir -p "$work/lists/partial" "$work/cache/archives/partial" \
+		"$work/etc/sources.list.d" "$work/etc/preferences.d" || return 1
+	mkdir -m 700 "$work/gnupg" || return 1
+	: > "$work/status" || return 1
+
+	if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$work/rex.asc" "$SB_REX_KEY_URL"; then
+		echo "Error: failed to download the Rex APT signing key from $SB_REX_KEY_URL" >&2
+		return 1
+	fi
+	sb_verify_apt_key Rex "$work/rex.asc" "$SB_REX_KEY_FINGERPRINTS" "$work/gnupg" || return 1
+	if ! GNUPGHOME="$work/gnupg" gpg --batch --yes --dearmor -o "$work/rex.gpg" < "$work/rex.asc"; then
+		echo "Error: could not convert the verified Rex APT signing key" >&2
+		return 1
+	fi
+	printf 'deb [signed-by=%s] %s %s main\n' "$work/rex.gpg" "$SB_REX_APT_URL" "$SB_REX_APT_SUITE" \
+		> "$work/etc/rex.list" || return 1
+
+	_SB_REX_APT=(
+		-o "Dir::Etc::SourceList=$work/etc/rex.list"
+		-o "Dir::Etc::SourceParts=$work/etc/sources.list.d"
+		-o "Dir::Etc::Preferences=$work/etc/preferences"
+		-o "Dir::Etc::PreferencesParts=$work/etc/preferences.d"
+		-o "Dir::State::Lists=$work/lists"
+		-o "Dir::State::status=$work/status"
+		-o "Dir::Cache=$work/cache"
+		-o "Dir::Cache::pkgcache="
+		-o "Dir::Cache::srcpkgcache="
+		-o "APT::Sandbox::User=$(id -un)"
+		-o "Debug::NoLocking=1"
+		-o "Acquire::Languages=none"
+		-o "Acquire::AllowInsecureRepositories=false"
+		-o "Acquire::AllowDowngradeToInsecureRepositories=false"
+		-o "APT::Get::AllowUnauthenticated=false"
+	)
+	# APT enforces the InRelease signature against the pinned keyring here, and each
+	# .deb's hash against that signed index on download.
+	if ! log=$(apt-get "${_SB_REX_APT[@]}" -qq update 2>&1); then
+		echo "Error: Rex APT index refresh or signature verification failed" >&2
+		printf '%s\n' "$log" | tail -30 >&2
+		return 1
+	fi
+}
+
+# The installed Rex version; empty when Rex is absent or does not run.
+sb_rex_version() {
+	"$HOME/.local/bin/rex" version 2>/dev/null | sed -n '1s/^rex //p'
+}
+
+# The newest version in the signed index, without any Debian revision.
+sb_rex_latest() (
+	work=$(mktemp -d "${SB_TMPDIR:-${TMPDIR:-/tmp}}/rex.XXXXXX") || exit 1
+	trap 'rm -rf -- "$work"' EXIT
+	_sb_rex_index "$work" >/dev/null || exit 1
+	version=$(apt-cache "${_SB_REX_APT[@]}" show --no-all-versions rex 2>/dev/null \
+		| sed -n 's/^Version: //p')
+	version=${version%-*}
+	sb_validate_version "$version" || exit 1
+	printf '%s\n' "$version"
+)
+
+# Install or upgrade Rex in ~/.local/bin. The new program must run before it replaces the
+# old one. Rex looks for its rex-net-* helpers only in its own directory.
+sb_rex_install() (
+	bin="$HOME/.local/bin"
+	staged="$bin/.rex.squarebox.$BASHPID"
+	work=$(mktemp -d "${SB_TMPDIR:-${TMPDIR:-/tmp}}/rex.XXXXXX") || exit 1
+	trap 'rm -rf -- "$work" "$staged"' EXIT
+	_sb_rex_index "$work" || exit 1
+	mkdir -p "$work/download" "$bin" || exit 1
+	if ! log=$(cd "$work/download" && apt-get "${_SB_REX_APT[@]}" -qq download rex 2>&1); then
+		echo "Error: failed to download an authenticated Rex package" >&2
+		printf '%s\n' "$log" | tail -30 >&2
+		exit 1
+	fi
+	debs=("$work"/download/rex_*.deb)
+	if [ "${#debs[@]}" -ne 1 ] || [ ! -f "${debs[0]}" ] || [ -L "${debs[0]}" ]; then
+		echo "Error: expected exactly one downloaded Rex package" >&2
+		exit 1
+	fi
+	programs="$work/root/usr/bin"
+	if ! dpkg-deb -x "${debs[0]}" "$work/root" || [ ! -f "$programs/rex" ] || [ -L "$programs/rex" ]; then
+		echo "Error: could not extract Rex from its package" >&2
+		exit 1
+	fi
+	if ! install -m 0755 -- "$programs/rex" "$staged" || ! "$staged" version >/dev/null; then
+		echo "Error: the downloaded Rex does not run here" >&2
+		exit 1
+	fi
+	for helper in "$programs"/rex-net-*; do
+		[ -f "$helper" ] && [ ! -L "$helper" ] || continue
+		install -m 0755 -- "$helper" "$bin/" || exit 1
+	done
+	mv -fT -- "$staged" "$bin/rex" && ln -sfT rex "$bin/rex-open"
+)
 
 # ── Fail-closed install implementation ───────────────────────────────
 

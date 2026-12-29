@@ -264,6 +264,19 @@ sb_verify() {
 	esac
 }
 
+# Rex is not a registry tool: its vendor's signed APT repository supplies its version and
+# package, and tool-lib.sh installs it (ADR 0012). Answer the registry questions for it here.
+eval "$(declare -f sb_get | sed '1s/^sb_get /_sb_registry_get /')"
+sb_get() {
+	[ "${1:-}" = rex ] || { _sb_registry_get "$@"; return; }
+	case "${2:-}" in
+		binaries) printf '%s\n' "$HOME/.local/bin/rex" ;;
+		dest) printf 'user\n' ;;
+		method) printf 'apt\n' ;;
+		verification) printf 'apt-signature\n' ;;
+	esac
+}
+
 # ── Observed version probes ──────────────────────────────────────────
 
 _extract_first_version() {
@@ -310,6 +323,7 @@ herdr_current() { herdr --version 2>/dev/null | _extract_first_version; }
 just_current() { just --version 2>/dev/null | _extract_first_version; }
 difftastic_current() { difft --version 2>/dev/null | _extract_first_version; }
 mise_current() { mise --version 2>/dev/null | _extract_first_version; }
+rex_current() { sb_rex_version; }
 
 normalize_tool() {
 	local normalized=${1//-/}
@@ -413,6 +427,11 @@ resolve_latest() {
 	local tool="$1" repo prefix tag version
 	[ -z "${LATEST_CACHE[$tool]+x}" ] || return 0
 	[ -z "${LATEST_FAILED[$tool]+x}" ] || return 1
+	if [ "$tool" = rex ]; then
+		version=$(sb_rex_latest) || { LATEST_FAILED[$tool]=1; return 1; }
+		LATEST_CACHE[$tool]=$version
+		return 0
+	fi
 	repo=$(sb_get "$tool" repo) || { LATEST_FAILED[$tool]=1; return 1; }
 	prefix=$(sb_get "$tool" version_prefix) || { LATEST_FAILED[$tool]=1; return 1; }
 	if sb_gh_latest_tag "$repo" >/dev/null; then
@@ -437,6 +456,7 @@ verification_note() {
 	case "$(sb_get "$1" verification)" in
 		sha256) printf '%s' "${DIM}[SHA256 required]${RESET}" ;;
 		github-release-digest) printf '%s' "${DIM}[GitHub asset SHA256 required]${RESET}" ;;
+		apt-signature) printf '%s' "${DIM}[APT signature required]${RESET}" ;;
 	esac
 }
 
@@ -534,6 +554,7 @@ check_tool() {
 
 update_tool() {
 	local tool="$1" latest policy dest_type rc observed expected_observed rollback_rc
+	local -a install_command
 	resolve_latest "$tool" || return 1
 	latest=${LATEST_CACHE[$tool]}
 	policy=$(sb_get "$tool" verification) || return 1
@@ -560,7 +581,9 @@ update_tool() {
 	unset SB_ASSET_VERSION
 	_SB_RETAIN_INSTALL_TRANSACTION=false
 	[ "$dest_type" != user ] || _SB_RETAIN_INSTALL_TRANSACTION=true
-	if sb_install "$tool" "$latest" >> "$UPDATE_LOG" 2>&1; then
+	install_command=(sb_install "$tool" "$latest")
+	[ "$tool" != rex ] || install_command=(sb_rex_install)
+	if "${install_command[@]}" >> "$UPDATE_LOG" 2>&1; then
 		rc=0
 	else
 		rc=$?
@@ -599,6 +622,7 @@ update_tool() {
 	fi
 	if [ "$rc" -eq 0 ]; then
 		printf " ${GREEN}done${RESET}\n"
+		[ "$tool" != rex ] || echo "    A Rex server that is already running keeps its version until it restarts."
 		return 0
 	fi
 	KEEP_UPDATE_LOG=true
@@ -621,6 +645,7 @@ usage() {
 }
 
 mapfile -t TOOLS < <(sb_list_tools)
+TOOLS+=(rex)
 
 find_tool() {
 	local requested normalized tool

@@ -141,7 +141,9 @@ TOOL_LIB
 # The real shared APT-key fingerprint rule, so Rex tests exercise production code.
 awk '/^sb_verify_apt_key\(\) \{/{on=1} on{print} on && /^}/{exit}' \
 	"$ROOT/scripts/lib/tool-lib.sh" >> "$FIXTURE_LIB"
-grep -q '^sb_verify_apt_key()' "$FIXTURE_LIB"
+# The real Rex installer too; only its network and packaging commands are fixtures.
+sed -n '/^# ── Rex ──/,/^# ── Fail-closed install/p' "$ROOT/scripts/lib/tool-lib.sh" >> "$FIXTURE_LIB"
+grep -q '^sb_verify_apt_key()' "$FIXTURE_LIB" && grep -q '^sb_rex_install()' "$FIXTURE_LIB"
 
 run_selected_section() {
 	local section="$1" selection="$2" case_dir="$3" install_rc="${4:-42}"
@@ -444,12 +446,8 @@ cat > "$FIXTURE_BIN/apt-get" <<-'APTG'
 			exit 0
 			;;
 		install)
-			case "$*" in
-				*/rex_*.deb*) target=rex ;;
-				*) target=pwsh ;;
-			esac
-			printf '#!/bin/bash\nexit 0\n' > "$FIXTURE_BIN/$target"
-			chmod +x "$FIXTURE_BIN/$target"
+			printf '#!/bin/bash\nexit 0\n' > "$FIXTURE_BIN/pwsh"
+			chmod +x "$FIXTURE_BIN/pwsh"
 			exit 0
 			;;
 		*) exit 49 ;;
@@ -458,15 +456,9 @@ APTG
 cat > "$FIXTURE_BIN/apt-mark" <<-'APTMARK'
 	#!/bin/bash
 	printf 'apt-mark %s\n' "$*" >> "$APT_CALLS"
-	[ "$*" = "hold rex" ] && : > "$FIXTURE_BIN/.rex-held"
 	exit 0
 APTMARK
-# dpkg reports the vendor Rex as held only after apt-mark held it.
-cat > "$FIXTURE_BIN/dpkg-query" <<-'DPKGQUERY'
-	#!/bin/bash
-	[ "${*: -1}" = rex ] && [ -f "$FIXTURE_BIN/.rex-held" ] || exit 1
-	printf 'hold ok installed'
-DPKGQUERY
+printf '#!/bin/bash\nexit 1\n' > "$FIXTURE_BIN/dpkg-query"
 chmod +x "$FIXTURE_BIN/sudo" "$FIXTURE_BIN/apt-get" "$FIXTURE_BIN/apt-mark" "$FIXTURE_BIN/dpkg-query"
 
 # LazyVim uses an immutable default-branch SHA, resolved before compiler or
@@ -588,7 +580,7 @@ fi
 # unprivileged APT configuration (ADR 0012). The signing key must match the
 # pinned fingerprint before APT may trust it, a failed signed-index refresh is
 # authoritative, and only an observed install commits the Selection.
-for utility in id paste sort tail; do
+for utility in id install ln paste sort tail; do
 	[ -e "$FIXTURE_BIN/$utility" ] || ln -s "$(command -v "$utility")" "$FIXTURE_BIN/$utility"
 done
 cat > "$FIXTURE_BIN/gpg" <<-'GPG'
@@ -614,8 +606,10 @@ cat > "$FIXTURE_BIN/gpg" <<-'GPG'
 GPG
 cat > "$FIXTURE_BIN/dpkg-deb" <<-'DPKGDEB'
 	#!/bin/bash
-	[ "${1:-}" = -f ] && [ "${3:-}" = Package ] && { printf 'rex\n'; exit 0; }
-	exit 52
+	[ "${1:-}" = -x ] && [[ "$2" == */rex_1.0.1_amd64.deb ]] || exit 52
+	mkdir -p "$3/usr/bin"
+	printf '#!/bin/bash\n[ "$1" = version ] || exit 1\necho "rex 1.0.1"\nexit %s\n' "${REX_RUN_RC:-0}" > "$3/usr/bin/rex"
+	printf 'fixture helper\n' > "$3/usr/bin/rex-net-tailscale"
 DPKGDEB
 cat > "$FIXTURE_BIN/curl" <<-'CURL'
 	#!/bin/bash
@@ -660,40 +654,42 @@ assert_true "grep -q 'signature verification failed' '$REX_UNSIGNED_CASE/setup.o
 
 REX_SUCCESS_CASE="$TMP/rex-success"
 run_selected_section multiplexers rex "$REX_SUCCESS_CASE"
-rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
 assert_true "[ \"\$(cat '$REX_SUCCESS_CASE/setup.rc')\" -eq 0 ] && [ \"\$(cat '$REX_SUCCESS_CASE/state/multiplexer')\" = rex ]" \
 	"Rex installs from the authenticated private index and commits its Selection"
 assert_true "grep -q 'Dir::Etc::SourceList=.*/rex.list' '$REX_SUCCESS_CASE/apt.calls' && grep -q 'Dir::State::Lists=' '$REX_SUCCESS_CASE/apt.calls' && grep -q 'AllowInsecureRepositories=false' '$REX_SUCCESS_CASE/apt.calls'" \
 	"Rex index access is confined to a private, secure-only APT configuration"
-assert_true "grep -Eq '^apt-get install -y -qq .*/rex_1\\.0\\.1_amd64\\.deb$' '$REX_SUCCESS_CASE/apt.calls' && ! grep -E '^apt-get install' '$REX_SUCCESS_CASE/apt.calls' | grep -q 'Dir::'" \
-	"the authenticated Rex .deb is installed through the system apt_install path"
+assert_true "[ \"\$('$REX_SUCCESS_CASE/home/.local/bin/rex' version)\" = 'rex 1.0.1' ] && [ -x '$REX_SUCCESS_CASE/home/.local/bin/rex-net-tailscale' ] && [ \"\$(readlink '$REX_SUCCESS_CASE/home/.local/bin/rex-open')\" = rex ]" \
+	"Rex and its network helpers are installed in the Managed home"
+assert_true "! grep -Eq '^apt-get install|^apt-mark' '$REX_SUCCESS_CASE/apt.calls' && [ -z \"\$(find '$REX_SUCCESS_CASE/home/.local/bin' -name '.*' ! -name . -print)\" ]" \
+	"Rex installs no system package and leaves no staged file"
 assert_true "[ -f '$REX_SUCCESS_CASE/home/.squarebox-rex-tailscale' ]" \
 	"an interactive Tailscale confirmation records the Managed-home opt-in"
-assert_true "grep -Eq '^apt-get install -y -qq --allow-downgrades .*/rex_' '$REX_SUCCESS_CASE/apt.calls' && grep -qx 'apt-mark hold rex' '$REX_SUCCESS_CASE/apt.calls'" \
-	"the vendor Rex replaces and is held against the same-named archive package"
+
+REX_BROKEN_CASE="$TMP/rex-does-not-run"
+REX_RUN_RC=1 run_selected_section multiplexers rex "$REX_BROKEN_CASE"
+assert_true "[ \"\$(cat '$REX_BROKEN_CASE/setup.rc')\" -ne 0 ] && grep -q 'does not run here' '$REX_BROKEN_CASE/setup.out' && [ ! -e '$REX_BROKEN_CASE/home/.local/bin/rex' ] && [ -z \"\$(cat '$REX_BROKEN_CASE/state/multiplexer')\" ]" \
+	"a Rex that does not run is never installed or committed"
 
 # Re-confirming the Tailscale opt-in keeps a device name already in the marker.
 REX_NAMED_CASE="$TMP/rex-tailscale-named"
 mkdir -p "$REX_NAMED_CASE/home"
 printf 'tower-squarebox-rex\n' > "$REX_NAMED_CASE/home/.squarebox-rex-tailscale"
 run_selected_section multiplexers rex "$REX_NAMED_CASE"
-rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
 assert_true "[ \"\$(cat '$REX_NAMED_CASE/setup.rc')\" -eq 0 ] && [ \"\$(cat '$REX_NAMED_CASE/home/.squarebox-rex-tailscale')\" = tower-squarebox-rex ]" \
 	"re-confirming Rex Tailscale keeps the marker's device name"
 
-# An unheld `rex` (Debian's Perl Rex from the archive) is not the vendor server.
-REX_ARCHIVE_CASE="$TMP/rex-archive-package"
+# A system command named rex (Debian's Perl Rex) does not count as Rex.
+REX_SYSTEM_CASE="$TMP/rex-system-command"
 printf '#!/bin/bash\nexit 0\n' > "$FIXTURE_BIN/rex"
 chmod +x "$FIXTURE_BIN/rex"
-run_selected_section multiplexers rex "$REX_ARCHIVE_CASE"
-rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
-assert_true "! grep -q 'Rex already installed' '$REX_ARCHIVE_CASE/setup.out' && grep -q 'apt-mark hold rex' '$REX_ARCHIVE_CASE/apt.calls'" \
-	"an unheld archive rex is reinstalled as the held vendor package"
+run_selected_section multiplexers rex "$REX_SYSTEM_CASE"
+rm -f "$FIXTURE_BIN/rex"
+assert_true "! grep -q 'Rex already installed' '$REX_SYSTEM_CASE/setup.out' && [ -x '$REX_SYSTEM_CASE/home/.local/bin/rex' ]" \
+	"an unrelated system rex does not stop the vendor Rex from installing"
 
 # Cancelling the post-install Tailscale prompt keeps the multiplexer commit.
 REX_CANCEL_CASE="$TMP/rex-tailscale-cancel"
 FAKE_GUM_CONFIRM_RC=130 run_selected_section multiplexers rex "$REX_CANCEL_CASE"
-rm -f "$FIXTURE_BIN/rex" "$FIXTURE_BIN/.rex-held"
 assert_true "[ \"\$(cat '$REX_CANCEL_CASE/setup.rc')\" -eq 0 ] && [ \"\$(cat '$REX_CANCEL_CASE/state/multiplexer')\" = rex ] && [ ! -e '$REX_CANCEL_CASE/home/.squarebox-rex-tailscale' ]" \
 	"cancelling the Rex Tailscale prompt keeps the Selection and leaves the opt-in unchanged"
 
@@ -710,8 +706,8 @@ HOME="$REX_RECONCILE_CASE/home" SQUAREBOX_STATE_DIR="$REX_RECONCILE_CASE/state" 
 	>"$REX_RECONCILE_CASE/setup.out" 2>&1
 echo $? > "$REX_RECONCILE_CASE/setup.rc"
 set -e
-assert_true "[ \"\$(cat '$REX_RECONCILE_CASE/setup.rc')\" -eq 0 ] && grep -q 'Rex could not be reinstalled' '$REX_RECONCILE_CASE/setup.out' && [ \"\$(cat '$REX_RECONCILE_CASE/state/multiplexer')\" = rex ]" \
-	"a failed Rex reinstall during container reconciliation warns, keeps the Selection, and succeeds"
+assert_true "[ \"\$(cat '$REX_RECONCILE_CASE/setup.rc')\" -eq 0 ] && grep -q 'Rex could not be installed' '$REX_RECONCILE_CASE/setup.out' && [ \"\$(cat '$REX_RECONCILE_CASE/state/multiplexer')\" = rex ]" \
+	"a failed Rex install during container reconciliation warns, keeps the Selection, and succeeds"
 
 printf '1..%d\n' "$((PASS + FAIL))"
 [ "$FAIL" -eq 0 ]

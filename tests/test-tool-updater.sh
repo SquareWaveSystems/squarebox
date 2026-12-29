@@ -246,6 +246,75 @@ run_updater() {
 		"${environment[@]}" "$UPDATER" "$@"
 }
 
+# Rex is not in the registry: its version and package come from the vendor's signed APT
+# repository (ADR 0012). Fixtures stand in for APT, GnuPG, and the package.
+install_rex_fixtures() {
+	local dir=$1 observed=$2
+	cat > "$dir/bin/curl" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_CURL_LOG"
+while [ "$#" -gt 1 ]; do [ "$1" != -o ] || printf 'key\n' > "$2"; shift; done
+SH
+	cat > "$dir/bin/gpg" <<'SH'
+#!/usr/bin/env bash
+case " $* " in
+	*' --show-keys '*) printf 'pub:::::::\nfpr:::::::::E28636AC71905C6DDE40C1EDFAA6B80F641307A7:\n' ;;
+	*) while [ "$#" -gt 1 ]; do [ "$1" != -o ] || printf 'ring\n' > "$2"; shift; done ;;
+esac
+SH
+	cat > "$dir/bin/apt-get" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+	*' update') [ ! -e "$HOME/apt-fails" ] || { echo 'E: not signed' >&2; exit 100; } ;;
+	*' download rex') printf 'deb\n' > rex_2.0.0_amd64.deb ;;
+	*) exit 50 ;;
+esac
+SH
+	printf '#!/usr/bin/env bash\nprintf "Package: rex\\nVersion: 2.0.0\\n"\n' > "$dir/bin/apt-cache"
+	cat > "$dir/bin/dpkg-deb" <<'SH'
+#!/usr/bin/env bash
+mkdir -p "$3/usr/bin"
+printf '#!/usr/bin/env bash\necho "rex 2.0.0"\n' > "$3/usr/bin/rex"
+SH
+	chmod +x "$dir"/bin/*
+	[ -n "$observed" ] || return 0
+	mkdir -p "$dir/home/.local/bin"
+	printf '#!/usr/bin/env bash\necho "rex %s"\n' "$observed" > "$dir/home/.local/bin/rex"
+	chmod +x "$dir/home/.local/bin/rex"
+}
+
+CASE=$(new_case rex_update)
+install_rex_fixtures "$CASE" 1.0.1
+if run_updater "$CASE" --apply >"$CASE/out" 2>"$CASE/err"; then
+	assert_true "grep -q 'rex.*1.0.1.*2.0.0.*APT signature required' '$CASE/out' && [ \"\$('$CASE/home/.local/bin/rex')\" = 'rex 2.0.0' ]" "bulk apply updates an observed Rex from its signed APT repository"
+	assert_true "! grep -q 'api.test' '$CASE/curl.log'" "Rex never consults GitHub release metadata"
+else
+	not_ok "bulk apply updates an observed Rex from its signed APT repository"
+fi
+
+CASE=$(new_case rex_absent)
+install_rex_fixtures "$CASE" ""
+printf '#!/usr/bin/env bash\necho "(R)?ex 1.16.1"\n' > "$CASE/bin/rex"; chmod +x "$CASE/bin/rex"
+if run_updater "$CASE" --apply >"$CASE/out" 2>"$CASE/err"; then
+	assert_true "grep -q 'rex.*not installed (skipped)' '$CASE/out' && [ ! -e '$CASE/home/.local/bin/rex' ]" "bulk apply skips an absent Rex and ignores a system command of the same name"
+else
+	not_ok "bulk apply skips an absent Rex and ignores a system command of the same name"
+fi
+if run_updater "$CASE" rex >"$CASE/out" 2>"$CASE/err"; then
+	assert_true "[ \"\$('$CASE/home/.local/bin/rex')\" = 'rex 2.0.0' ]" "explicitly naming an absent Rex installs it"
+else
+	not_ok "explicitly naming an absent Rex installs it"
+fi
+
+CASE=$(new_case rex_unsigned)
+install_rex_fixtures "$CASE" 1.0.1
+: > "$CASE/home/apt-fails"
+if run_updater "$CASE" rex >"$CASE/out" 2>"$CASE/err"; then
+	not_ok "a Rex index signature failure is authoritative"
+else
+	assert_true "grep -q 'signature verification failed' '$CASE/err' && [ \"\$('$CASE/home/.local/bin/rex')\" = 'rex 1.0.1' ]" "a Rex index signature failure is authoritative and keeps the installed Rex"
+fi
+
 CASE=$(new_case dry_run)
 install_observed "$CASE" yq 1.0.0
 if run_updater "$CASE" >"$CASE/out" 2>"$CASE/err"; then

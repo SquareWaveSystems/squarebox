@@ -264,9 +264,10 @@ current selections and `sqrbx-setup --help` the usage.
 ## Rex server
 
 Choose `rex` under multiplexers to run a [Rex](https://www.superlogical.com/rex/)
-server in squarebox for the Rex Mac and iOS apps. Rex is proprietary (free) and is
-installed from Superlogical's signed APT repository (see
-[where tools come from](maintaining.md#where-tools-come-from)).
+server in squarebox for the Rex Mac and iOS apps. Rex is proprietary (free). Squarebox
+gets it from Superlogical's signed APT repository (see
+[where tools come from](maintaining.md#where-tools-come-from)) and keeps it in
+`~/.local/bin`, so it survives rebuilds.
 
 The container starts your Rex server whenever it starts. By default the server listens
 only on its owner-only Unix socket inside squarebox, so nothing outside can reach
@@ -293,16 +294,14 @@ rex server stop; rex server start --tailscale --tailscale-hostname tower-squareb
 
 Squarebox passes that name to Rex at every start. Rex has no other persistent
 name setting, so `rex server tailscale rename` lasts only until the server
-restarts. Only your own Tailscale identity is admitted. The enrolled identity and Rex's sessions are
-kept in the Managed home (`~/.local/state/rex`), so they survive container
-replacement. Rex keys them to the machine ID, which squarebox keeps in
-`~/.squarebox-machine-id` and restores at every start. Under rootless Podman
-squarebox can't restore it, so expect to sign in again after a replacement. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale`
-and restart the server, or run `rex server tailscale logout` to remove the
-device as well.
+restarts. Only your own Tailscale identity is admitted.
 
-`sqrbx-update` does not upgrade Rex. Every container replacement (for example an image
-upgrade) reinstalls the current stable release.
+Your sign-in and Rex's sessions are kept in the Managed home (`~/.local/state/rex`), so they
+survive a rebuild. To stop serving over Tailscale, delete `~/.squarebox-rex-tailscale` and
+restart the server, or run `rex server tailscale logout` to remove the device as well.
+
+To update Rex, run `sqrbx-update rex`. A server that is already running keeps its version
+until you restart it, which ends the programs running in its sessions.
 
 ## Keyboard shortcuts
 
